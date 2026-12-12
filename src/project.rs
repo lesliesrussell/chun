@@ -385,6 +385,20 @@ pub fn prune_stale_objects(dirs: &[(PathBuf, PathBuf)]) {
                 walk(src, obj, &r);
                 continue;
             }
+            // chun-01y: another process's in-flight compile (see driver.ss
+            // setup-libs); only an hour-old one is a crash leftover.
+            if is_temp_object(&name) {
+                let old = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() > 3600);
+                if old {
+                    let _ = fs::remove_file(obj.join(&r));
+                }
+                continue;
+            }
             let stem = if let Some(s) = name
                 .strip_suffix(".chezscheme.so")
                 .or(name.strip_suffix(".chezscheme.wpo"))
@@ -406,6 +420,27 @@ pub fn prune_stale_objects(dirs: &[(PathBuf, PathBuf)]) {
     }
     for (src, obj) in dirs {
         walk(src, obj, Path::new(""));
+    }
+}
+
+// chun-01y
+/// `<root>.tmp<digits>.so` / `.wpo`, as the driver names objects mid-compile.
+fn is_temp_object(name: &str) -> bool {
+    let Some(base) = name.strip_suffix(".so").or(name.strip_suffix(".wpo")) else {
+        return false;
+    };
+    base.rsplit_once(".tmp").is_some_and(|(root, pid)| {
+        !root.is_empty() && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+#[cfg(test)]
+mod temp_object_tests {
+    #[test]
+    fn temp_object_names() {
+        use super::is_temp_object as t;
+        assert!(t("k1.tmp40735.so") && t("a.chezscheme.tmp7.wpo"));
+        assert!(!t("k1.so") && !t("tmp1.so") && !t("x.tmp.so") && !t("x.tmp12a.so"));
     }
 }
 

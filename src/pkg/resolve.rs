@@ -155,6 +155,8 @@ impl Search<'_> {
                     by: Some(r.name.clone()),
                 });
                 let ok = match chosen.get(dn) {
+                    // A dependency on its own package must accept itself.
+                    _ if *dn == name => dr.matches(&r.version),
                     Some(c) => dr.matches(&c.version),
                     // Forward check: some version of dn must remain possible.
                     None => self
@@ -390,6 +392,16 @@ mod tests {
         ];
         let e = resolve(&roots(&rs), &BTreeMap::new(), &Idx(idx)).unwrap_err();
         assert!(e.contains("no version of `z` satisfies"), "{e}");
+    }
+
+    #[test]
+    fn a_release_must_satisfy_its_own_self_dependency() {
+        let idx = Idx(vec![
+            rel("a", "2.0.0", &[]),
+            rel("a", "3.0.0", &[("a", "^2.0.0")]),
+        ]);
+        let out = resolve(&roots(&[("a", "*")]), &BTreeMap::new(), &idx).unwrap();
+        assert_eq!(got(&out), vec!["a@2.0.0".to_string()]);
     }
 
     #[test]

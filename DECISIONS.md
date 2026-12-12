@@ -521,6 +521,10 @@ of the Akku index: 290 snow-fort packages, all depending on `akku-r7rs`.
     one object half-way through and the other later fails.
   - Tested: 6 parallel `chun run` × 3 rounds on a fresh project; before the
     fix, 17 of 30 runs failed.
+  - Pruning skips a temporary object (`<name>.tmp<pid>.so`) unless it is over
+    an hour old (a crash leftover). Without this, a program compiling at run
+    time (`eval` + `environment`) lost its object to another command's prune:
+    12 of 48 runs failed in the verifier's reproduction, 0 of 48 with the fix.
 - **Evidence.**
   - Offline test with a fixture: includes, include-ci, cond-expand, numeric
     names, a `(srfi N)` import, `#u8`, `#\null`, a `|a\|b\x41;|` symbol, a skipped
