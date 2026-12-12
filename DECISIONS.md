@@ -147,9 +147,8 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
 - Package names: `[a-z][a-z0-9-]*`, because the name becomes the first
   component of the project's library names.
 - `chun run -- args` passes args to the entry; `chun run file args` runs a file.
-- **[open]** Should `chun run` with no manifest entry fall back to `main.ss`
-  in the current directory? Currently it fails with a hint instead (no silent
-  fallback).
+- `chun run` outside a project with no file does **not** fall back to
+  `./main.ss`. It fails with a hint (owner decision, 2026-12-12).
 
 ## D8. `chun build` [decided, open questions noted]
 
