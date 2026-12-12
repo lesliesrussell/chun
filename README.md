@@ -1,0 +1,184 @@
+<!-- chun-ktf.1 -->
+# chun
+
+A single-binary toolchain for [Chez Scheme](https://cisco.github.io/ChezScheme/),
+in the spirit of [Bun](https://bun.sh): create a project, run it, add
+packages, test it, and build it into one self-contained executable. You
+don't need Chez Scheme installed to use chun. It carries Chez 10.4.1
+inside it.
+
+> **Status: 0.1.0 preview.** The commands below work and are tested on
+> macOS (Apple Silicon) and Linux (arm64 and x86_64). Expect rough edges, and
+> please report them.
+
+```sh
+chun init hello && cd hello
+chun run            # Hello, world!
+chun test           # 2 passed, 0 failed
+chun build          # build/hello: one file, runs without Chez
+./build/hello Chez  # Hello, Chez!
+```
+
+## Install
+
+Release binaries are not published yet (see "Building from source"). The
+plan:
+
+- **macOS:** `brew install <tap>/chun`. Homebrew builds chun for your
+  macOS version.
+- **Linux:** a static binary (`chun-linux-x64.tar.gz`,
+  `chun-linux-arm64.tar.gz`) that runs on any distribution. Unpack it and
+  put `chun` on your `PATH`.
+
+### Building from source
+
+You need Rust (stable) and Chez Scheme **10.4.1** exactly. chun embeds that
+version.
+
+- macOS: `brew install chezscheme rust just`
+- Linux: build in the Alpine image in `ci/musl-builder.Containerfile`
+  (`just builder-image`). That is how the static binaries are made.
+
+```sh
+just build                       # target/release/chun
+cargo install --path .           # or put it on your PATH
+```
+
+If chun's build can't find Chez, set `CHUN_CHEZ_LIB` to the directory
+that contains `scheme.h` and `libkernel.a`, and `CHUN_CHEZ` to the
+`scheme` executable.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `chun init [dir]` | Create a project: `chun.toml`, `src/main.ss`, a library and a test. |
+| `chun run [file] [args...]` | Run a program (default: the `entry` in `chun.toml`). Imported libraries are compiled once and cached in `.chun/`. `chun run -- args` passes args to the entry. Outside a project, `chun run file.ss` finds libraries next to the file. |
+| `chun run --watch ...` | Rerun whenever a source file, `chun.toml` or `chun.lock` changes. |
+| `chun test [FILTER...]` | Run every `*.test.ss` file in the project in parallel. A file is selected when its path contains any FILTER. |
+| `chun build` | Compile the whole program into one executable (default `build/<name>`). |
+| `chun add pkg[@range]...` | Add packages from the [Akku](https://akkuscm.org) index. |
+| `chun install` | Install what `chun.toml` asks for, from `chun.lock` when it still fits (offline). |
+| `chun remove pkg...` | Remove dependencies, and anything only they needed. |
+| `chun update [pkg...]` | Move packages to the newest versions their ranges allow. |
+| `chun --version` | Show chun's and Chez's versions. |
+
+Every command exits non-zero on failure and says why, usually with a
+`hint:` line.
+
+### `chun test` options
+
+- `--json`: machine-readable results.
+- `-j N`: run N files at once (default: one per CPU).
+- `--timeout S`: per-file limit in seconds (default 120).
+- `--test-timeout MS`: per-test limit (default 5000).
+- `--only`: run only tests marked `test-only`.
+- `--watch`: rerun on changes.
+- `-v`: show every test.
+
+### `chun build` options
+
+- `-o PATH`: where to write the executable.
+- `--optimize-level 0-3`: Chez's optimize level (default 2).
+- `--petite`: leave out the Chez compiler, for smaller executables (the
+  hello demo goes from 4.0 to 2.9 MB). Your code is still fully compiled at
+  build time. At run time `eval` uses the slower interpreter, and `compile`
+  and friends raise an error.
+
+Building needs a C compiler (`cc`) on the machine. It links the program
+with chun's embedded Chez runtime.
+
+## Projects
+
+```toml
+# chun.toml
+[package]
+name = "hello"
+version = "0.1.0"
+entry = "src/main.ss"     # what `chun run` and `chun build` start from
+libs = ["src"]            # library search path: (hello greet) -> src/hello/greet.sls
+
+[dependencies]
+some-package = "^1.2.0"   # npm-style ranges: ^ ~ >= < = || *
+
+[registry]                # optional: use a different package index
+index = "https://example.org/Akku-index.scm"   # URL or path (relative to the project)
+key = "keys/mirror.gpg"                        # OpenPGP key that signs that index
+```
+
+- `chun.lock` records the exact versions installed. Commit it.
+- Installed packages live in `.chun/deps`. Compiled objects live in
+  `.chun/obj`. Don't commit `.chun/`.
+- `CHUN_AKKU_INDEX` and `CHUN_AKKU_KEY` override `[registry]` for one
+  machine or CI.
+- Every index download is checked against its OpenPGP signature. By default
+  that is the Akku archive's key, built into chun. An unsigned or badly
+  signed index is refused.
+
+### Libraries
+
+R6RS libraries go in `.sls` files at the path their name implies:
+`(hello greet)` is in `src/hello/greet.sls`.
+
+R7RS `define-library` files (`.sld`) work too. chun converts them for
+Chez before each run. A program that imports `(scheme base)` and friends
+needs the R7RS package: `chun add akku-r7rs`.
+
+## Tests
+
+```scheme
+;; test/greet.test.ss
+(import (chezscheme) (chun test) (hello greet))
+
+(describe "greet"
+  (test "greets by name"
+    (assert-equal "Hello, Chez!" (greet "Chez")))
+  (test-skip "not ready yet" (assert-true #f))
+  (test-timeout 100 "fast enough" (greet "x")))
+```
+
+`(chun test)` provides:
+- `test`, `describe`
+- `assert-equal` (expected first), `assert-true`, `assert-false`,
+  `assert-raises`
+- `test-skip`, `test-only` (run with `--only`), `test-timeout`
+  (milliseconds first)
+
+Running a test file directly with `chun run` also works. It exits 1 if any
+test failed.
+
+## Packages (Akku)
+
+`chun add` resolves versions from the Akku index, downloads and verifies
+each package (SHA-256 from the signed index), and installs it into
+`.chun/deps`. Resolution is deterministic: the same `chun.toml`, `chun.lock`
+and index always give the same result.
+
+**Caveats:**
+- Akku is much smaller than npm.
+- Packages can contain files for other Schemes (`x.guile.sls`), which chun
+  leaves out. A library chun can't read is skipped with a warning naming
+  it.
+- R7RS packages are converted automatically, but some contain bugs of
+  their own. In a spot check, 6 of 12 imported cleanly.
+
+## What `chun build` produces
+
+- **Linux:** a fully static executable (musl). It runs on any distribution,
+  and even in an empty container.
+- **macOS:** an executable that links only system libraries. It runs on the
+  macOS version it was built on and newer, so build on the oldest macOS you
+  need to support.
+- Next to the executable chun writes `<name>.NOTICE`. It holds the license
+  notices of what chun puts inside your program: Chez Scheme (Apache-2.0)
+  and, on Linux, musl (MIT). **Ship that file with the executable.** Your
+  own code can use any license.
+
+## License
+
+chun is licensed under Apache-2.0 (see `LICENSE` and `NOTICE`), like Chez
+Scheme. Release bundles also include `THIRD-PARTY-LICENSES` for the Rust
+crates inside chun.
+
+Design decisions, with the reasoning and evidence behind them, are in
+[DECISIONS.md](DECISIONS.md).
