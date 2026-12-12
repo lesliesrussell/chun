@@ -1,0 +1,23 @@
+{{!-- chun-si4 --}}
+Third-party licenses for chun
+=============================
+
+chun's executable contains the Rust crates listed below. Their license texts
+follow. Chez Scheme (Apache-2.0) and, on Linux, musl libc (MIT) are covered in
+chun's NOTICE file.
+
+{{#each overview}}
+- {{{name}}} ({{count}} crate{{#if (gt count 1)}}s{{/if}})
+{{/each}}
+
+{{#each licenses}}
+--------------------------------------------------------------------------------
+{{{name}}}
+Used by:
+{{#each used_by}}
+  - {{crate.name}} {{crate.version}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

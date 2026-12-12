@@ -24,6 +24,20 @@ run *args:
 build:
     cargo build --release
 
+# chun-si4
+# Generate dist/THIRD-PARTY-LICENSES for chun's Rust crates (needs cargo-about)
+[group('build')]
+licenses:
+    @command -v cargo-about >/dev/null || { echo "error: cargo-about is not installed" >&2; echo "  hint: brew install cargo-about (or cargo install --locked cargo-about)" >&2; exit 1; }
+    mkdir -p dist
+    cargo about generate --fail -o dist/THIRD-PARTY-LICENSES about.hbs
+
+# Release bundle in dist/: chun, NOTICE, LICENSE and THIRD-PARTY-LICENSES
+[group('build')]
+release: build licenses
+    cp -f target/release/chun NOTICE LICENSE dist/
+    @ls -l dist
+
 # Run the test suite (pass args through, e.g. `just test run_`)
 [group('verify')]
 test *args:
@@ -85,4 +99,4 @@ e2e-linux:
 # Remove build artifacts (keeps .beads, .omc and local state)
 [group('clean')]
 clean:
-    rm -rf target spike/build
+    rm -rf target spike/build dist

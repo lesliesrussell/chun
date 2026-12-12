@@ -4,3 +4,4 @@ spike/build/
 spike/hello-linux
 .DS_Store
 .omc/
+/dist/

@@ -376,12 +376,21 @@ with a regression test:
   directory. Components added later (e.g. statically linked musl) append
   their license through `notice::Extra`.
 - Copyright holder: Leslie Russell (owner decision, 2026-12-12), in `NOTICE`.
-- **[open]** Binary releases of **chun itself** (static on Linux, so they
-  also contain musl, MIT) also contain 101 Rust crates
-  (all permissive: MIT, Apache-2.0, ISC, BSD-3-Clause, Zlib, Unicode-3.0,
-  CDLA-Permissive-2.0), so a release must ship their notices. Recommended:
-  generate `THIRD-PARTY-LICENSES` with `cargo about` in the release recipe. Not
-  done yet, because no chun binary is published.
+- **Releases of chun itself** (chun-si4, owner decision 2026-12-12: cargo
+  about). `just release` builds chun and puts it in `dist/` with `NOTICE`,
+  `LICENSE` and `THIRD-PARTY-LICENSES`.
+  - `just licenses` produces `THIRD-PARTY-LICENSES` with `cargo about`
+    (`about.toml`, `about.hbs`). It covers the normal dependencies of the
+    macOS and Linux-musl targets.
+  - `about.toml` lists the licenses accepted: Apache-2.0, MIT, ISC, BSD,
+    Zlib, Unicode-3.0, CDLA-Permissive-2.0, Unlicense, 0BSD. A dependency
+    under any other license stops generation, so a new license is a
+    deliberate review, never a silent addition.
+  - The first run caught `bzip2-1.0.6` (libbz2-rs-sys, via pgp's default
+    `bzip2` feature). chun only verifies detached signatures, which are
+    never compressed, so that feature is now off and the crate is gone.
+  - cargo-about is a dev tool (`brew install cargo-about`), not a
+    dependency of chun.
 
 ## D13. Akku index signature verification [decided]
 
