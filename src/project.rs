@@ -1,0 +1,109 @@
+// chun-bru
+//! Locating a project and reading its chun.toml.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use toml_edit::DocumentMut;
+
+pub const MANIFEST: &str = "chun.toml";
+/// chun's per-project state (compiled objects, installed deps). Always regenerable.
+pub const STATE_DIR: &str = ".chun";
+
+pub struct Project {
+    pub root: PathBuf,
+    #[allow(dead_code)] // read by `chun build` (next slice)
+    pub name: String,
+    pub entry: PathBuf,
+    /// Source library directories, absolute.
+    pub lib_dirs: Vec<PathBuf>,
+}
+
+impl Project {
+    /// Finds chun.toml in `start` or an ancestor.
+    pub fn find(start: &Path) -> Option<Result<Project, String>> {
+        let mut dir = Some(start);
+        while let Some(d) = dir {
+            if d.join(MANIFEST).is_file() {
+                return Some(Project::load(d));
+            }
+            dir = d.parent();
+        }
+        None
+    }
+
+    pub fn load(root: &Path) -> Result<Project, String> {
+        let path = root.join(MANIFEST);
+        let text = fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let doc: DocumentMut = text
+            .parse()
+            .map_err(|e| format!("{} is not valid TOML:\n{e}", path.display()))?;
+        let pkg = doc
+            .get("package")
+            .and_then(|p| p.as_table())
+            .ok_or_else(|| format!("{}: missing [package] table", path.display()))?;
+        let get = |k: &str| pkg.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        let name =
+            get("name").ok_or_else(|| format!("{}: [package] needs a `name`", path.display()))?;
+        let entry = root.join(get("entry").unwrap_or_else(|| "src/main.ss".into()));
+        let libs: Vec<String> = match pkg.get("libs") {
+            None => vec!["src".into()],
+            Some(v) => v
+                .as_array()
+                .and_then(|a| a.iter().map(|x| x.as_str().map(str::to_string)).collect())
+                .ok_or_else(|| format!("{}: `libs` must be an array of strings", path.display()))?,
+        };
+        Ok(Project {
+            root: root.to_path_buf(),
+            name,
+            entry,
+            lib_dirs: libs.iter().map(|l| root.join(l)).collect(),
+        })
+    }
+
+    pub fn state_dir(&self) -> PathBuf {
+        self.root.join(STATE_DIR)
+    }
+
+    /// (source dir, object dir) pairs handed to Chez's `library-directories`.
+    /// Objects mirror the project layout under .chun/obj so they are never
+    /// written next to sources.
+    pub fn library_dirs(&self, extra: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
+        let obj = self.state_dir().join("obj");
+        let mut v = Vec::new();
+        for d in self.lib_dirs.iter().chain(extra) {
+            let rel = d.strip_prefix(&self.root).unwrap_or(d);
+            v.push((d.clone(), obj.join(rel)));
+        }
+        let deps = self.state_dir().join("deps").join("lib");
+        if deps.is_dir() {
+            v.push((deps, obj.join("deps")));
+        }
+        v
+    }
+}
+
+/// Driver arguments for a set of library dirs.
+pub fn lib_args(dirs: &[(PathBuf, PathBuf)]) -> Vec<String> {
+    let mut a = Vec::new();
+    for (s, o) in dirs {
+        a.push("--lib".into());
+        a.push(s.display().to_string());
+        a.push(o.display().to_string());
+    }
+    a
+}
+
+/// Per-user cache: $XDG_CACHE_HOME/chun or ~/.cache/chun.
+pub fn cache_dir() -> PathBuf {
+    if let Some(x) = std::env::var_os("XDG_CACHE_HOME").filter(|x| !x.is_empty()) {
+        return PathBuf::from(x).join("chun");
+    }
+    match std::env::var_os("HOME") {
+        Some(h) => PathBuf::from(h).join(".cache").join("chun"),
+        None => crate::fail(
+            "cannot locate a cache directory: neither XDG_CACHE_HOME nor HOME is set",
+            None,
+        ),
+    }
+}

@@ -1,0 +1,66 @@
+// chun-bru
+//! chun: a Bun-style toolchain for Chez Scheme.
+
+mod chez;
+mod init;
+mod project;
+mod run;
+
+use std::process::exit;
+
+const USAGE: &str = "\
+chun — a toolchain for Chez Scheme
+
+Usage: chun <command> [args]
+
+Commands:
+  init [dir]            Create a new project (in dir, or the current directory)
+  run [file] [args...]  Run a program (default: the manifest's entry)
+
+Options:
+  -h, --help            Show this help
+  -V, --version         Show versions";
+
+/// Prints an error (and an optional fix) and exits 1. Never returns.
+pub fn fail(what: &str, hint: Option<&str>) -> ! {
+    eprintln!("error: {what}");
+    if let Some(h) = hint {
+        eprintln!("  hint: {h}");
+    }
+    exit(1)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (cmd, rest) = match args.split_first() {
+        Some((c, r)) => (c.as_str(), r),
+        None => {
+            println!("{USAGE}");
+            exit(0)
+        }
+    };
+    let code = match cmd {
+        "init" => init::main(rest),
+        "run" => run::main(rest),
+        // Hidden: raw driver access, used by chun itself for child processes.
+        "__driver" => chez::run_driver(rest),
+        "-h" | "--help" | "help" => {
+            println!("{USAGE}");
+            0
+        }
+        "-V" | "--version" => {
+            println!(
+                "chun {} (Chez Scheme {} {})",
+                env!("CARGO_PKG_VERSION"),
+                chez::CHEZ_VERSION,
+                chez::CHEZ_MACHINE
+            );
+            0
+        }
+        other => fail(
+            &format!("unknown command `{other}`"),
+            Some("run `chun --help` to list commands"),
+        ),
+    };
+    exit(code)
+}

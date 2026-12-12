@@ -106,3 +106,57 @@ executable `chun build` produces. Facts gathered, **not legal advice**:
   Who is responsible: chun or the app author?
 
 **Per the brief, no binaries are shipped or published until this is resolved.**
+
+## D5. How `chun run` executes Scheme [decided]
+
+- chun **links the Chez kernel and embeds petite/scheme boot files**, so `chun run`
+  works with no Chez installed (tested under the no-Chez sandbox). Runtime path:
+  `Sregister_boot_file_bytes` (petite, scheme, `driver.boot`) → `Sscheme_start`.
+- `runtime/driver.ss` is chun's Scheme half. It is compiled to a boot file by
+  `build.rs` with the pinned host Chez and speaks a small argv protocol
+  (`<cmd> --lib SRC OBJ … -- rest`) to the Rust half. Rejected: evaluating
+  driver source at every start (pays the compile cost every run) and calling
+  Scheme through `Scall` (more FFI surface for no gain).
+- Chez starts once per process. Work that needs several Chez sessions (parallel
+  tests) re-executes the chun binary (`chun __driver …`).
+- Imports are auto-compiled by Chez's own library manager
+  (`compile-imported-libraries #t`, `compile-file-message #f`), with objects in
+  `.chun/obj/<same relative path>`. The entry program is compiled in memory on
+  each run (`load-program`). Measured: `chun run` ≈ 31 ms median, the same as
+  `chez --program` (no measurable overhead).
+- Outside a project, `chun run file.ss` looks up libraries next to the file and
+  caches objects in `$XDG_CACHE_HOME/chun/obj/<hash of dir>` (falling back to
+  `~/.cache`), so it never writes into the script's directory.
+- **Bug found and fixed:** Chez's `exit` does not flush buffered output, so
+  output was lost when stdout was a pipe. The driver (and the build launcher)
+  wrap `exit-handler` to flush first, which also covers user calls to `exit`.
+- Exit codes: user program's `(exit n)` → n; uncaught error → **1** (Chez's
+  message plus a `hint:` for known-fixable cases such as library not found);
+  Ctrl-C → 130; driver protocol misuse (a chun bug) → 2. The spike used 70 for
+  uncaught errors; changed to 1 to match other runtimes.
+
+## D6. Rust dependencies [decided]
+
+Kept to a minimum; each one must justify itself.
+- `toml_edit`: parses chun.toml **and** edits it in place while keeping comments
+  and formatting (`chun add` must not reformat the user's manifest). Rejected:
+  `toml` with serde, which loses comments on write, and a hand-written parser
+  (TOML has real edge cases).
+- No CLI-parsing crate: the surface is small and hand-parsing keeps error
+  messages under our control. Revisit if flags multiply.
+
+## D7. Project layout and manifest [decided, open questions noted]
+
+```
+chun.toml          [package] name, version, entry (default src/main.ss),
+                   libs (default ["src"]); [dependencies]
+src/main.ss        entry program (R6RS top-level program)
+src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
+.chun/             regenerable state: obj/, deps/ (gitignored)
+```
+- Package names: `[a-z][a-z0-9-]*`, because the name becomes the first
+  component of the project's library names.
+- `chun run -- args` passes args to the entry; `chun run file args` runs a file.
+- **[open]** Should `chun run` with no manifest entry fall back to `main.ss`
+  in the current directory? Currently it fails with a hint instead (no silent
+  fallback).

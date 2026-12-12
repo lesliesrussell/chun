@@ -1,0 +1,191 @@
+// chun-bru
+//! Locates the pinned Chez Scheme build, compiles chun's Scheme runtime into
+//! boot files, stages everything `include_bytes!` needs in OUT_DIR, and links
+//! the Chez kernel into the chun binary.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The one Chez version chun embeds (DECISIONS.md D3).
+const CHEZ_VERSION: &str = "10.4.1";
+
+fn main() {
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    for v in ["CHUN_CHEZ_LIB", "CHUN_CHEZ"] {
+        println!("cargo:rerun-if-env-changed={v}");
+    }
+    println!("cargo:rerun-if-changed=runtime");
+
+    let lib = find_chez_lib();
+    check_header_version(&lib);
+    let chez = find_chez_exe();
+
+    // Stage runtime files for include_bytes!.
+    for f in [
+        "petite.boot",
+        "scheme.boot",
+        "libkernel.a",
+        "liblz4.a",
+        "libz.a",
+        "scheme.h",
+    ] {
+        stage(&lib.join(f), &out.join(f));
+    }
+    for f in fs::read_dir(manifest_dir.join("runtime")).unwrap() {
+        let p = f.unwrap().path();
+        stage(&p, &out.join(p.file_name().unwrap()));
+    }
+    compile_runtime(&chez, &out);
+
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    println!("cargo:rustc-env=CHUN_CHEZ_VERSION={CHEZ_VERSION}");
+    println!(
+        "cargo:rustc-env=CHUN_CHEZ_MACHINE={}",
+        lib.file_name().unwrap().to_string_lossy()
+    );
+    println!("cargo:rustc-link-search=native={}", out.display());
+    for l in ["kernel", "lz4", "z"] {
+        println!("cargo:rustc-link-lib=static={l}");
+    }
+    let sys: &[&str] = if os == "macos" {
+        &["iconv", "ncurses"]
+    } else {
+        &["m", "dl", "pthread", "rt"]
+    };
+    for l in sys {
+        println!("cargo:rustc-link-lib=dylib={l}");
+    }
+}
+
+/// Copies a file, replacing a previous (possibly read-only) copy.
+fn stage(from: &Path, to: &Path) {
+    let _ = fs::remove_file(to);
+    fs::copy(from, to).unwrap_or_else(|e| die(&format!("copy {}: {e}", from.display())));
+}
+
+fn die(msg: &str) -> ! {
+    eprintln!("\nchun build.rs error: {msg}\n");
+    std::process::exit(1);
+}
+
+/// Directory holding scheme.h, libkernel.a and the boot files.
+fn find_chez_lib() -> PathBuf {
+    if let Ok(p) = env::var("CHUN_CHEZ_LIB") {
+        let p = PathBuf::from(p);
+        if p.join("scheme.h").is_file() {
+            return p;
+        }
+        die(&format!("CHUN_CHEZ_LIB={} has no scheme.h", p.display()));
+    }
+    let roots = [
+        format!("/opt/homebrew/opt/chezscheme/lib/csv{CHEZ_VERSION}"),
+        format!("/usr/local/opt/chezscheme/lib/csv{CHEZ_VERSION}"),
+        format!("/opt/chez/lib/csv{CHEZ_VERSION}"),
+        format!("/usr/local/lib/csv{CHEZ_VERSION}"),
+    ];
+    for r in &roots {
+        if let Ok(rd) = fs::read_dir(r) {
+            for e in rd.flatten() {
+                if e.path().join("scheme.h").is_file() && e.path().join("libkernel.a").is_file() {
+                    return e.path();
+                }
+            }
+        }
+    }
+    die(&format!(
+        "could not find a Chez Scheme {CHEZ_VERSION} install with libkernel.a.\n  \
+         Looked in: {}\n  Fix: install Chez {CHEZ_VERSION} (e.g. `brew install chezscheme`) or set \
+         CHUN_CHEZ_LIB to the directory containing scheme.h.",
+        roots.join(", ")
+    ))
+}
+
+fn check_header_version(lib: &Path) {
+    let h = fs::read_to_string(lib.join("scheme.h")).unwrap();
+    let want = format!("#define VERSION \"{CHEZ_VERSION}\"");
+    if !h.contains(&want) {
+        die(&format!(
+            "{} is not Chez {CHEZ_VERSION}; chun pins this version (DECISIONS.md D3)",
+            lib.display()
+        ));
+    }
+}
+
+/// Host Chez used only at chun build time to compile chun's own runtime.
+fn find_chez_exe() -> PathBuf {
+    let cands: Vec<String> = match env::var("CHUN_CHEZ") {
+        Ok(p) => vec![p],
+        Err(_) => vec![
+            "chez".into(),
+            "scheme".into(),
+            "/opt/chez/bin/scheme".into(),
+        ],
+    };
+    for c in &cands {
+        if let Ok(o) = Command::new(c).arg("--version").output() {
+            let v = String::from_utf8_lossy(&o.stderr).trim().to_string()
+                + String::from_utf8_lossy(&o.stdout).trim();
+            if v == CHEZ_VERSION {
+                return PathBuf::from(c);
+            }
+        }
+    }
+    die(&format!(
+        "no Chez {CHEZ_VERSION} executable found (tried {}); set CHUN_CHEZ",
+        cands.join(", ")
+    ))
+}
+
+/// Compiles runtime/*.sls (support libraries, registered in the heap at boot)
+/// and runtime/driver.ss into driver.boot, which chun loads in-process.
+fn compile_runtime(chez: &Path, out: &Path) {
+    let mut libs: Vec<PathBuf> = fs::read_dir(out)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sls"))
+        .collect();
+    libs.sort();
+    let mut script = String::from("(compile-file-message #f)\n(optimize-level 2)\n");
+    let mut objs = Vec::new();
+    for l in &libs {
+        let so = l.with_extension("so");
+        script += &format!("(compile-library {:?} {:?})\n", l, so);
+        objs.push(so);
+    }
+    let driver = out.join("driver.so");
+    script += &format!("(compile-file {:?} {:?})\n", out.join("driver.ss"), driver);
+    objs.push(driver);
+    let boot = out.join("driver.boot");
+    let objs: Vec<String> = objs.iter().map(|o| format!("{:?}", o)).collect();
+    script += &format!(
+        "(make-boot-file {:?} '(\"scheme\" \"petite\") {})\n",
+        boot,
+        objs.join(" ")
+    );
+    run_script(chez, out, &script, &boot);
+}
+
+/// Runs a Chez script with --script (non-zero exit on any error) and checks
+/// that `product` was freshly written.
+fn run_script(chez: &Path, out: &Path, script: &str, product: &Path) {
+    let _ = fs::remove_file(product);
+    let sp = out.join(format!(
+        "{}.build.ss",
+        product.file_name().unwrap().to_string_lossy()
+    ));
+    fs::write(&sp, script).unwrap();
+    let st = Command::new(chez)
+        .arg("--script")
+        .arg(&sp)
+        .status()
+        .unwrap_or_else(|e| die(&format!("running {}: {e}", chez.display())));
+    if !st.success() || !product.is_file() {
+        die(&format!(
+            "compiling chun's Scheme runtime ({}) failed; see output above",
+            product.display()
+        ));
+    }
+}
