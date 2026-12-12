@@ -287,8 +287,16 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
 - R7RS packages: converted at install time since chun-ul5; see D14.
 - **[open]** No `chun remove`/`chun update` yet. After deleting a dependency
   from chun.toml, `chun install` drops it (and anything only it needed) from
-  chun.lock and the tree, offline. Adding or changing a range re-resolves. `CHUN_AKKU_INDEX` overrides the index location
-  (mirror, file path, tests). Should it also be settable in chun.toml?
+  chun.lock and the tree, offline. Adding or changing a range re-resolves.
+- **Index location** (owner decision, 2026-12-12; Bun layers bunfig.toml,
+  a user file and env vars). chun uses two of those layers:
+  - In chun.toml: `[registry] index = "<url or path>"` and
+    `key = "<key file>"`. Paths are relative to the project. These are
+    committed, so the whole team uses the same index.
+  - Environment variables `CHUN_AKKU_INDEX` and `CHUN_AKKU_KEY` override
+    them, for one machine or for CI.
+  - Unknown `[registry]` keys are errors.
+  - No user-wide config file until someone needs one.
 
 ## D11. Independent review and fixes [decided]
 

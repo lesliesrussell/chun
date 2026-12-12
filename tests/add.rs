@@ -994,3 +994,68 @@ fn r7rs_conversion_review_fixes() {
         stderr(&o)
     );
 }
+
+// chun-4lx
+#[test]
+fn registry_settings_in_chun_toml_with_env_override() {
+    let s = Sandbox::new("regcfg");
+    let _idx = registry(&s, &[simple("a", "1.0.0", &[])]);
+    ok(&s.chun(".", &["init", "demo"]));
+    std::fs::create_dir_all(s.path("demo/keys")).unwrap();
+    std::fs::copy(fixture_key("trusted"), s.path("demo/keys/mirror.gpg")).unwrap();
+    let manifest = read(&s, "demo/chun.toml");
+    s.write(
+        "demo/chun.toml",
+        &format!("{manifest}\n[registry]\nindex = \"../registry/Akku-index.scm\"\nkey = \"keys/mirror.gpg\"\n"),
+    );
+    // No CHUN_AKKU_* variables: the manifest alone is enough.
+    ok(&s.chun("demo", &["add", "a"]));
+    assert!(read(&s, "demo/chun.lock").contains("Akku-index.scm"));
+
+    // The environment wins over the manifest.
+    let o = s.cmd_env(
+        chun(),
+        "demo",
+        &["add", "a"],
+        &[("CHUN_AKKU_INDEX", "/nonexistent/index.scm")],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("/nonexistent/index.scm"),
+        "{}",
+        stderr(&o)
+    );
+    let o = s.cmd_env(
+        chun(),
+        "demo",
+        &["add", "a"],
+        &[("CHUN_AKKU_KEY", &fixture_key("untrusted"))],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("failed signature verification"),
+        "{}",
+        stderr(&o)
+    );
+
+    // A wrong key path in the manifest, and unknown keys, are errors.
+    let m = read(&s, "demo/chun.toml");
+    s.write(
+        "demo/chun.toml",
+        &m.replace("keys/mirror.gpg", "keys/missing.gpg"),
+    );
+    let o = s.chun("demo", &["add", "a"]);
+    assert!(
+        stderr(&o).contains("[registry] key") && stderr(&o).contains("missing.gpg"),
+        "{}",
+        stderr(&o)
+    );
+    s.write("demo/chun.toml", &format!("{m}mirror = \"x\"\n"));
+    let o = s.chun("demo", &["run"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("unknown key `mirror` in [registry]"),
+        "{}",
+        stderr(&o)
+    );
+}

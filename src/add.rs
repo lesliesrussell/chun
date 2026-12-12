@@ -50,7 +50,7 @@ pub fn add(args: &[String]) -> i32 {
     let mut roots = manifest_ranges(&p);
     let lock = Lock::read(&p.root).unwrap_or_else(|e| fail(&e, None));
     let pins = lock.as_ref().map(Lock::pins).unwrap_or_default();
-    let index = AkkuIndex::fetch(&cache_dir()).unwrap_or_else(|e| fail(&e, None));
+    let index = AkkuIndex::fetch(&cache_dir(), &p.registry).unwrap_or_else(|e| fail(&e, None));
     // (name, range written to chun.toml)
     let mut requested: Vec<(String, String)> = Vec::new();
     for a in args {
@@ -147,7 +147,7 @@ pub fn install_cmd(args: &[String]) -> i32 {
         return 0;
     }
     let pins = lock.as_ref().map(Lock::pins).unwrap_or_default();
-    let index = AkkuIndex::fetch(&cache_dir()).unwrap_or_else(|e| fail(&e, None));
+    let index = AkkuIndex::fetch(&cache_dir(), &p.registry).unwrap_or_else(|e| fail(&e, None));
     let releases = resolve(&roots, &pins, &index).unwrap_or_else(|e| fail(&e, None));
     finish(&p, &index, &releases);
     0

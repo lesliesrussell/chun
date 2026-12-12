@@ -7,6 +7,7 @@
 use super::fetch::{fetch, sha256_hex};
 use super::semver::{Range, Version};
 use super::{Registry, Release};
+use crate::project::RegistryConfig;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,10 +23,12 @@ pub struct AkkuIndex {
 }
 
 /// Index location: $CHUN_AKKU_INDEX (URL or path) or the public Akku archive.
-pub fn index_source() -> String {
+/// chun-4lx: CHUN_AKKU_INDEX, else chun.toml's [registry] index, else Akku's.
+pub fn index_source(cfg: &RegistryConfig) -> String {
     std::env::var("CHUN_AKKU_INDEX")
         .ok()
         .filter(|s| !s.is_empty())
+        .or_else(|| cfg.index.clone())
         .unwrap_or_else(|| DEFAULT_INDEX.into())
 }
 
@@ -33,12 +36,12 @@ impl AkkuIndex {
     /// Downloads the index, verifies its OpenPGP signature (chun-6gw), caches
     /// it (content-addressed) and loads it. An unsigned or badly signed index
     /// is never used.
-    pub fn fetch(cache: &Path) -> Result<AkkuIndex, String> {
-        let source = index_source();
+    pub fn fetch(cache: &Path, cfg: &RegistryConfig) -> Result<AkkuIndex, String> {
+        let source = index_source(cfg);
         let bytes = fetch(&source).map_err(|e| {
-            format!("{e}\n  hint: check your network connection, or point CHUN_AKKU_INDEX at a copy of the index")
+            format!("{e}\n  hint: check your network connection, or set [registry] index in chun.toml (or CHUN_AKKU_INDEX) to a copy of the index")
         })?;
-        let signer = verify_index(&source, &bytes)?;
+        let signer = verify_index(&source, &bytes, cfg)?;
         let sha = sha256_hex(&bytes);
         let dir = cache.join("akku");
         std::fs::create_dir_all(&dir)
@@ -136,27 +139,41 @@ pub fn signature_location(source: &str, index: &[u8]) -> String {
 /// Trusted keys: the pinned Akku archive key, or the key file named by
 /// $CHUN_AKKU_KEY (for a mirror that signs with its own key). There is no way
 /// to skip verification.
-fn trusted_keys() -> Result<(Vec<u8>, String), String> {
-    match std::env::var("CHUN_AKKU_KEY")
+fn trusted_keys(cfg: &RegistryConfig) -> Result<(Vec<u8>, String), String> {
+    let env = std::env::var("CHUN_AKKU_KEY")
         .ok()
-        .filter(|s| !s.is_empty())
-    {
-        Some(p) => std::fs::read(&p)
+        .filter(|s| !s.is_empty());
+    match (env, &cfg.key) {
+        (Some(p), _) => std::fs::read(&p)
             .map(|k| (k, format!("the key in CHUN_AKKU_KEY ({p})")))
             .map_err(|e| format!("CHUN_AKKU_KEY={p}: cannot read key file: {e}")),
-        None => Ok((
+        // chun-4lx
+        (None, Some(p)) => std::fs::read(p)
+            .map(|k| {
+                (
+                    k,
+                    format!("the key in chun.toml [registry] key ({})", p.display()),
+                )
+            })
+            .map_err(|e| {
+                format!(
+                    "chun.toml [registry] key {}: cannot read key file: {e}",
+                    p.display()
+                )
+            }),
+        (None, None) => Ok((
             super::sig::AKKU_ARCHIVE_KEY.to_vec(),
             format!("Akku's archive key {}", super::sig::AKKU_ARCHIVE_FPR),
         )),
     }
 }
 
-fn verify_index(source: &str, bytes: &[u8]) -> Result<String, String> {
+fn verify_index(source: &str, bytes: &[u8], cfg: &RegistryConfig) -> Result<String, String> {
     let sig_loc = signature_location(source, bytes);
     let sig = fetch(&sig_loc).map_err(|e| {
         format!("cannot get the signature for the Akku index: {e}\n  hint: chun only uses signed indexes; a mirror must publish by-sha1/<xx>/<sha1>.sig too")
     })?;
-    let (keys, desc) = trusted_keys()?;
+    let (keys, desc) = trusted_keys(cfg)?;
     super::sig::verify(bytes, &sig, &keys).map_err(|e| {
         format!("the Akku index from {source} failed signature verification against {desc}: {e}\n  hint: refusing to use it; the download may be tampered with or the mirror misconfigured")
     })

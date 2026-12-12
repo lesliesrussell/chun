@@ -17,6 +17,18 @@ pub struct Project {
     pub lib_dirs: Vec<PathBuf>,
     /// chun-q6d: [dependencies] name -> range string.
     pub deps: std::collections::BTreeMap<String, String>,
+    /// chun-4lx: [registry] settings (environment variables override them).
+    pub registry: RegistryConfig,
+}
+
+// chun-4lx
+#[derive(Default, Clone)]
+pub struct RegistryConfig {
+    /// Index URL, or an absolute path (relative paths are resolved against
+    /// the project root when the manifest is read).
+    pub index: Option<String>,
+    /// Trusted key file, absolute.
+    pub key: Option<PathBuf>,
 }
 
 impl Project {
@@ -97,12 +109,44 @@ impl Project {
                 deps.insert(k.to_string(), r.to_string());
             }
         }
+        // chun-4lx
+        let mut registry = RegistryConfig::default();
+        if let Some(t) = doc.get("registry") {
+            let t = t
+                .as_table_like()
+                .ok_or_else(|| format!("{}: [registry] must be a table", path.display()))?;
+            for (k, v) in t.iter() {
+                let v = v.as_str().filter(|v| !v.is_empty()).ok_or_else(|| {
+                    format!(
+                        "{}: [registry] {k} must be a non-empty string",
+                        path.display()
+                    )
+                })?;
+                match k {
+                    "index" => {
+                        registry.index = Some(if v.contains("://") || Path::new(v).is_absolute() {
+                            v.to_string()
+                        } else {
+                            root.join(v).display().to_string()
+                        })
+                    }
+                    "key" => registry.key = Some(root.join(v)),
+                    _ => {
+                        return Err(format!(
+                            "{}: unknown key `{k}` in [registry] (known: index, key)",
+                            path.display()
+                        ));
+                    }
+                }
+            }
+        }
         Ok(Project {
             root: root.to_path_buf(),
             name,
             entry,
             lib_dirs: libs.iter().map(|l| root.join(l)).collect(),
             deps,
+            registry,
         })
     }
 
