@@ -193,3 +193,34 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
   `debian:trixie-slim` that has only `gcc libc6-dev` installed, and runs the output
   in a bare `debian:trixie-slim`. Passing as of this slice (the `chun test` step
   is added with the test slice).
+
+## D9. `chun test` [decided, open questions noted]
+
+- Discovery: `*.test.ss`, `*.test.sps`, `*.test.scm` anywhere in the project,
+  skipping dot-directories and top-level `build/`, `target/`, `node_modules/`.
+  Positional args are substring filters on the relative path (Bun-like).
+  Finding no files is an error (exit 1), not a silent pass.
+- Test library `(chun test)` is built into chun's boot image (no files
+  written into the project): `test`, `describe`, `assert-equal`,
+  `assert-true`, `assert-false`, `assert-raises`. Failed assertions show the
+  source expression and the expected and actual values. Any other uncaught
+  condition inside a `test` fails that test only.
+- Isolation and parallelism: one process per file (`chun __driver run` with
+  `CHUN_TEST_REPORT`), `-j N` workers (default: CPU count). A serial
+  `test-prepare` pass first compiles shared imports so workers do not race on
+  the same `.so`. Each test result is a flushed line in a per-file report, so a
+  crash or timeout keeps the results gathered so far.
+- File status: `pass`; `fail` (some test failed); `error` (non-zero exit, or no
+  tests ran); `timeout` (default 120 s, `--timeout`). The exit code is 1 unless
+  every file passes.
+- Output: files print in sorted order as soon as all earlier files finish, so
+  it is deterministic and still streams. Passing files take one line. A
+  failing test shows its message, and the file's captured stdout/stderr is
+  shown only when it did not pass (or with `-v`).
+- `--json`: a single JSON document on stdout (`version`, `ok`, `summary`,
+  `files[].tests[]`, captured stdout/stderr). `serde_json` is a
+  **dev-dependency only**, used to validate this output in tests.
+- **[open]** When a test file runs under plain `chun run`, results print, but
+  failures do not change the exit code. Should they?
+- **[open]** No per-test timeout (only per file), no `only`/`skip`, no
+  snapshot testing. Add when needed.

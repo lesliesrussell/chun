@@ -1,0 +1,168 @@
+// chun-hcy
+//! Outcome 4: `chun test` discovers, runs in parallel, reports, exits non-zero.
+mod common;
+use common::*;
+use std::time::Instant;
+
+fn project(tag: &str) -> Sandbox {
+    let s = Sandbox::new(tag);
+    ok(&s.chun(".", &["init", "demo"]));
+    s
+}
+
+fn json(o: &std::process::Output) -> serde_json::Value {
+    serde_json::from_slice(&o.stdout)
+        .unwrap_or_else(|e| panic!("invalid JSON ({e}):\n{}", stdout(o)))
+}
+
+#[test]
+fn scaffolded_tests_pass() {
+    let s = project("t-pass");
+    let out = ok(&s.chun("demo", &["test"]));
+    assert!(out.contains("PASS  test/greet.test.ss (2 tests"), "{out}");
+    assert!(out.contains("2 passed, 0 failed"), "{out}");
+}
+
+#[test]
+fn failures_exit_1_with_details() {
+    let s = project("t-fail");
+    s.write(
+        "demo/test/math.test.ss",
+        "(import (chezscheme) (chun test))\n(describe \"math\" (test \"adds\" (assert-equal 4 (+ 2 1))))\n",
+    );
+    let o = s.chun("demo", &["test"]);
+    assert_eq!(o.status.code(), Some(1));
+    let out = stdout(&o);
+    assert!(out.contains("FAIL  test/math.test.ss"), "{out}");
+    assert!(out.contains("✗ math > adds"), "{out}");
+    assert!(
+        out.contains("expression: (+ 2 1)")
+            && out.contains("expected:   4")
+            && out.contains("actual:     3"),
+        "{out}"
+    );
+    assert!(
+        out.contains("PASS  test/greet.test.ss"),
+        "other files still run: {out}"
+    );
+}
+
+#[test]
+fn crashing_file_and_empty_file_are_errors() {
+    let s = project("t-err");
+    s.write(
+        "demo/test/crash.test.ss",
+        "(import (chezscheme) (chun test))\n(car 1)\n",
+    );
+    s.write(
+        "demo/test/empty.test.ss",
+        "(import (chezscheme) (chun test))\n",
+    );
+    let o = s.chun("demo", &["test", "--json"]);
+    assert_eq!(o.status.code(), Some(1));
+    let v = json(&o);
+    let file = |p: &str| {
+        v["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == p)
+            .unwrap()
+            .clone()
+    };
+    let crash = file("test/crash.test.ss");
+    assert_eq!(crash["status"], "error");
+    assert_eq!(crash["exit_code"], 1);
+    assert!(
+        crash["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Exception in car")
+    );
+    assert_eq!(file("test/empty.test.ss")["status"], "error");
+    assert_eq!(file("test/greet.test.ss")["status"], "pass");
+}
+
+#[test]
+fn json_output_is_complete() {
+    let s = project("t-json");
+    s.write(
+        "demo/test/x.test.ss",
+        "(import (chezscheme) (chun test))\n(display \"out\\t\\\"q\\\"\")\n(test \"tab\\tname\" (assert-true #f))\n(test \"fine\" (assert-false #f))\n",
+    );
+    let o = s.chun("demo", &["test", "--json"]);
+    assert_eq!(o.status.code(), Some(1));
+    let v = json(&o);
+    assert_eq!(v["version"], 1);
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["summary"]["tests_passed"], 3);
+    assert_eq!(v["summary"]["tests_failed"], 1);
+    assert_eq!(v["summary"]["files"], 2);
+    let x = &v["files"][1];
+    assert_eq!(x["path"], "test/x.test.ss");
+    assert_eq!(x["status"], "fail");
+    assert_eq!(x["stdout"], "out\t\"q\"");
+    assert_eq!(x["tests"][0]["name"], "tab\tname");
+    assert_eq!(x["tests"][0]["status"], "fail");
+    assert!(
+        x["tests"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("assert-true failed")
+    );
+    assert_eq!(x["tests"][1]["status"], "pass");
+}
+
+#[test]
+fn files_run_in_parallel() {
+    let s = project("t-par");
+    for i in 0..4 {
+        s.write(
+            &format!("demo/test/slow{i}.test.ss"),
+            "(import (chezscheme) (chun test))\n(test \"sleeps\" (sleep (make-time 'time-duration 0 1)))\n",
+        );
+    }
+    let t0 = Instant::now();
+    let out = ok(&s.chun("demo", &["test", "slow", "-j", "4"]));
+    let secs = t0.elapsed().as_secs_f64();
+    assert!(out.contains("4 passed"), "{out}");
+    assert!(
+        secs < 2.5,
+        "4 x 1s files with -j 4 took {secs:.2}s; not parallel"
+    );
+}
+
+#[test]
+fn timeout_kills_hung_file() {
+    let s = project("t-timeout");
+    s.write(
+        "demo/test/hang.test.ss",
+        "(import (chezscheme) (chun test))\n(test \"hangs\" (let loop () (loop)))\n",
+    );
+    let o = s.chun("demo", &["test", "hang", "--timeout", "1", "--json"]);
+    assert_eq!(o.status.code(), Some(1));
+    let v = json(&o);
+    assert_eq!(v["files"][0]["status"], "timeout");
+}
+
+#[test]
+fn filters_helpers_and_no_tests() {
+    let s = project("t-filter");
+    // Libraries under test/ are importable from tests.
+    s.write(
+        "demo/test/helpers.sls",
+        "(library (helpers) (export two) (import (chezscheme)) (define two 2))",
+    );
+    s.write(
+        "demo/test/h.test.ss",
+        "(import (chezscheme) (chun test) (helpers))\n(test \"two\" (assert-equal 2 two))\n",
+    );
+    let out = ok(&s.chun("demo", &["test", "h.test"]));
+    assert!(
+        out.contains("PASS  test/h.test.ss") && !out.contains("greet"),
+        "{out}"
+    );
+    let o = s.chun("demo", &["test", "zzz"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("no test files found"), "{}", stderr(&o));
+}

@@ -116,9 +116,25 @@
       (mkdir-p (path-parent dir))
       (mkdir dir)))
 
+  ;; chun-hcy
+  ;; test-prepare: rest = files. Compiles every library the files import, so
+  ;; parallel test workers find up-to-date objects instead of racing to write
+  ;; the same .so. Errors are ignored here; each worker reports its own.
+  (define (cmd-test-prepare libs opts rest)
+    (setup-libs libs)
+    (for-each
+      (lambda (file)
+        (guard (c [#t (void)])
+          (let ([form (call-with-input-file file read)])
+            (when (and (pair? form) (eq? (car form) 'import))
+              (apply environment (cdr form))))))
+      rest)
+    (exit 0))
+
   (define commands
     (list (cons "run" cmd-run)
-          (cons "build" cmd-build)))
+          (cons "build" cmd-build)
+          (cons "test-prepare" cmd-test-prepare)))
 
   (scheme-start
     (lambda args

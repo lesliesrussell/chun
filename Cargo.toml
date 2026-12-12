@@ -16,3 +16,7 @@ toml_edit = "0.22"
 lto = true
 codegen-units = 1
 strip = true
+
+[dev-dependencies]
+# chun-hcy: tests only. Validates `chun test --json` with a real JSON parser.
+serde_json = "1"

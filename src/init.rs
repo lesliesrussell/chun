@@ -110,6 +110,20 @@ libs = ["src"]
 "#
             ),
         ),
+        // chun-hcy
+        (
+            "test/greet.test.ss".into(),
+            format!(
+                r#"(import (chezscheme) (chun test) ({name} greet))
+
+(describe "greet"
+  (test "greets by name"
+    (assert-equal "Hello, Chez!" (greet "Chez")))
+  (test "returns a string"
+    (assert-true (string? (greet "world")))))
+"#
+            ),
+        ),
         (".gitignore".into(), "/.chun/\n/build/\n".into()),
     ]
 }

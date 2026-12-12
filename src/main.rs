@@ -6,6 +6,7 @@ mod chez;
 mod init;
 mod project;
 mod run;
+mod test;
 
 use std::process::exit;
 
@@ -18,6 +19,7 @@ Commands:
   init [dir]            Create a new project (in dir, or the current directory)
   run [file] [args...]  Run a program (default: the manifest's entry)
   build [-o PATH]       Build a self-contained executable (default: build/<name>)
+  test [FILTER...]      Run *.test.ss files in parallel [--json] [-j N] [--timeout S] [-v]
 
 Options:
   -h, --help            Show this help
@@ -45,6 +47,7 @@ fn main() {
         "init" => init::main(rest),
         "run" => run::main(rest),
         "build" => build::main(rest),
+        "test" => test::main(rest),
         // Hidden: raw driver access, used by chun itself for child processes.
         "__driver" => chez::run_driver(rest),
         "-h" | "--help" | "help" => {
