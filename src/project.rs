@@ -434,16 +434,6 @@ fn is_temp_object(name: &str) -> bool {
     })
 }
 
-#[cfg(test)]
-mod temp_object_tests {
-    #[test]
-    fn temp_object_names() {
-        use super::is_temp_object as t;
-        assert!(t("k1.tmp40735.so") && t("a.chezscheme.tmp7.wpo"));
-        assert!(!t("k1.so") && !t("tmp1.so") && !t("x.tmp.so") && !t("x.tmp12a.so"));
-    }
-}
-
 // chun-01y
 /// Exclusive per-project lock (blocks until free) for the steps that write
 /// .chun: converting R7RS, pruning, and compiling imports. Released when the
@@ -486,5 +476,16 @@ pub fn cache_dir() -> PathBuf {
             "cannot locate a cache directory: neither XDG_CACHE_HOME nor HOME is set",
             None,
         ),
+    }
+}
+
+// chun-01y
+#[cfg(test)]
+mod temp_object_tests {
+    #[test]
+    fn temp_object_names() {
+        use super::is_temp_object as t;
+        assert!(t("k1.tmp40735.so") && t("a.chezscheme.tmp7.wpo"));
+        assert!(!t("k1.so") && !t("tmp1.so") && !t("x.tmp.so") && !t("x.tmp12a.so"));
     }
 }
