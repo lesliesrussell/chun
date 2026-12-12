@@ -5,74 +5,96 @@
 //! in the existing lockfile is kept while it still satisfies them. Packages
 //! are visited in name order, so the same inputs always give the same result.
 //!
-//! chun-icx: constraints are recomputed every step from the roots plus the
-//! choices still reachable from them, so replacing a choice also retracts
-//! everything it pulled in. A conflict is only reported when no pending
-//! package can make progress. There is still no general backtracking.
+//! chun-kgg: full backtracking. Packages are decided one at a time, in name
+//! order; candidates are tried pinned version first, then newest first. A
+//! choice must satisfy every constraint already known on it, and every
+//! dependency it declares must accept what is already chosen. When a package
+//! has no acceptable version, the search backs up and tries the previous
+//! package's next candidate. The first conflict met is reported if no
+//! solution exists. A step budget keeps pathological indexes bounded.
 
 use super::semver::Range;
 use super::{Registry, Release};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 type Constraints = BTreeMap<String, Vec<(Range, String)>>;
+
+const STEP_BUDGET: usize = 200_000;
 
 pub fn resolve(
     roots: &BTreeMap<String, Range>,
     pins: &BTreeMap<String, String>,
     reg: &dyn Registry,
 ) -> Result<Vec<Release>, String> {
-    let mut chosen: BTreeMap<String, Release> = BTreeMap::new();
-    for _ in 0..10_000 {
-        let reach = reachable(roots, &chosen);
-        chosen.retain(|n, _| reach.contains(n));
-        let cons = constraints(roots, &chosen);
-        let pending: Vec<&String> = cons
-            .iter()
-            .filter(|(n, cs)| {
-                chosen
-                    .get(*n)
-                    .is_none_or(|r| !cs.iter().all(|(rg, _)| rg.matches(&r.version)))
-            })
-            .map(|(n, _)| n)
-            .collect();
-        if pending.is_empty() {
-            return Ok(chosen.into_values().collect());
-        }
-        let mut first_err = None;
-        let mut progressed = false;
-        for name in pending {
-            match pick(name, &cons[name], pins, reg) {
-                Ok(r) => {
-                    chosen.insert(name.clone(), r);
-                    progressed = true;
-                    break;
-                }
-                Err(e) => {
-                    first_err.get_or_insert(e);
-                }
-            }
-        }
-        if !progressed {
-            return Err(first_err.expect("pending is non-empty"));
-        }
+    let mut s = Search {
+        roots,
+        pins,
+        reg,
+        steps: 0,
+        first_err: None,
+    };
+    let mut chosen = BTreeMap::new();
+    match s.solve(&mut chosen) {
+        Ok(true) => Ok(chosen.into_values().collect()),
+        Ok(false) => Err(s
+            .first_err
+            .unwrap_or_else(|| "dependency resolution failed".into())),
+        Err(e) => Err(e),
     }
-    Err("dependency resolution did not converge (cyclic version constraints?)".into())
 }
 
-fn reachable(
-    roots: &BTreeMap<String, Range>,
-    chosen: &BTreeMap<String, Release>,
-) -> BTreeSet<String> {
-    let mut keep = BTreeSet::new();
-    let mut stack: Vec<String> = roots.keys().cloned().collect();
-    while let Some(n) = stack.pop() {
-        if keep.insert(n.clone())
-            && let Some(r) = chosen.get(&n)
-        {
-            stack.extend(r.deps.iter().map(|(d, _)| d.clone()));
+struct Search<'a> {
+    roots: &'a BTreeMap<String, Range>,
+    pins: &'a BTreeMap<String, String>,
+    reg: &'a dyn Registry,
+    steps: usize,
+    first_err: Option<String>,
+}
+
+impl Search<'_> {
+    /// Extends `chosen` to a full solution (true), or leaves it unchanged
+    /// (false). Err only when the step budget runs out.
+    fn solve(&mut self, chosen: &mut BTreeMap<String, Release>) -> Result<bool, String> {
+        self.steps += 1;
+        if self.steps > STEP_BUDGET {
+            return Err(format!(
+                "dependency resolution gave up after {STEP_BUDGET} steps\n  hint: narrow the version ranges in chun.toml"
+            ));
         }
+        let cons = constraints(self.roots, chosen);
+        // Next undecided package, in name order (BTreeMap keys are sorted).
+        let Some(name) = cons.keys().find(|n| !chosen.contains_key(*n)).cloned() else {
+            return Ok(true);
+        };
+        let cands = match candidates(&name, &cons[&name], self.pins, self.reg) {
+            Ok(c) => c,
+            Err(e) => {
+                self.first_err.get_or_insert(e);
+                return Ok(false);
+            }
+        };
+        for r in cands {
+            // Its dependencies must accept what is already chosen.
+            if let Some((dn, dr)) = r
+                .deps
+                .iter()
+                .find(|(dn, dr)| chosen.get(dn).is_some_and(|c| !dr.matches(&c.version)))
+            {
+                if self.first_err.is_none() {
+                    let mut cs = cons.get(dn).cloned().unwrap_or_default();
+                    cs.push((dr.clone(), r.name.clone()));
+                    self.first_err = Some(no_version_msg(dn, &cs, self.reg));
+                }
+                continue;
+            }
+            chosen.insert(name.clone(), r);
+            if self.solve(chosen)? {
+                return Ok(true);
+            }
+            chosen.remove(&name);
+        }
+        Ok(false)
     }
-    keep
 }
 
 fn constraints(roots: &BTreeMap<String, Range>, chosen: &BTreeMap<String, Release>) -> Constraints {
@@ -92,12 +114,13 @@ fn constraints(roots: &BTreeMap<String, Range>, chosen: &BTreeMap<String, Releas
     cons
 }
 
-fn pick(
+/// Acceptable versions of `name`, best first (pinned, then newest).
+fn candidates(
     name: &str,
     cs: &[(Range, String)],
     pins: &BTreeMap<String, String>,
     reg: &dyn Registry,
-) -> Result<Release, String> {
+) -> Result<Vec<Release>, String> {
     let all = reg.releases(name);
     if all.is_empty() {
         let req: Vec<&str> = cs.iter().map(|(_, by)| by.as_str()).collect();
@@ -112,26 +135,37 @@ fn pick(
         }
         return Err(msg);
     }
-    let mut ok: Vec<&Release> = all
+    let mut ok: Vec<Release> = all
         .iter()
-        .copied()
         .filter(|r| cs.iter().all(|(rg, _)| rg.matches(&r.version)))
+        .map(|r| (*r).clone())
         .collect();
-    ok.sort_by(|a, b| b.version.cmp(&a.version));
-    let pinned = pins
-        .get(name)
-        .and_then(|pv| ok.iter().find(|r| r.version.to_string() == *pv));
-    if let Some(r) = pinned.or(ok.first()) {
-        return Ok((*r).clone());
+    if ok.is_empty() {
+        return Err(no_version_msg(name, cs, reg));
     }
+    ok.sort_by(|a, b| b.version.cmp(&a.version));
+    if let Some(pv) = pins.get(name)
+        && let Some(i) = ok.iter().position(|r| r.version.to_string() == *pv)
+    {
+        let r = ok.remove(i);
+        ok.insert(0, r);
+    }
+    Ok(ok)
+}
+
+fn no_version_msg(name: &str, cs: &[(Range, String)], reg: &dyn Registry) -> String {
     let mut msg = format!("no version of `{name}` satisfies all requirements:");
     for (rg, by) in cs {
         msg += &format!("\n    {rg}  (required by {by})");
     }
-    let mut vs: Vec<_> = all.iter().map(|r| r.version.clone()).collect();
+    let mut vs: Vec<_> = reg
+        .releases(name)
+        .iter()
+        .map(|r| r.version.clone())
+        .collect();
     vs.sort();
     let avail: Vec<String> = vs.iter().map(|v| v.to_string()).collect();
     msg += &format!("\n  available: {}", avail.join(", "));
     msg += "\n  hint: relax the version range in chun.toml";
-    Err(msg)
+    msg
 }

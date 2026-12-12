@@ -1132,3 +1132,38 @@ fn remove_and_update() {
     ok(&s.cmd_env(chun(), "demo", &["remove", "c"], &[]));
     assert!(!s.path("demo/chun.lock").exists() && !s.path("demo/.chun/deps").exists());
 }
+
+// chun-kgg
+#[test]
+fn resolver_backtracks_to_older_versions() {
+    let s = Sandbox::new("backtrack");
+    // Newest `a` needs c ^2, but `b` needs c ^1: only a 1.0.0 works.
+    let idx = registry(
+        &s,
+        &[
+            simple("a", "1.0.0", &[("c", "^1.0.0")]),
+            simple("a", "1.1.0", &[("c", "^2.0.0")]),
+            simple("b", "1.0.0", &[("c", "^1.0.0")]),
+            simple("c", "1.0.0", &[]),
+            simple("c", "2.0.0", &[]),
+        ],
+    );
+    ok(&s.chun(".", &["init", "demo"]));
+    ok(&add(&s, "demo", &idx, &["a@^1.0.0", "b"]));
+    let lock = read(&s, "demo/chun.lock");
+    let ver = |n: &str| {
+        let i = lock.find(&format!("name = \"{n}\"")).unwrap();
+        lock[i..].lines().nth(1).unwrap().to_string()
+    };
+    assert_eq!(ver("a"), "version = \"1.0.0\"", "{lock}");
+    assert_eq!(ver("c"), "version = \"1.0.0\"", "{lock}");
+
+    // With no solution at all, the conflict is still explained.
+    let o = add(&s, "demo", &idx, &["c@^2.0.0"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("no version of `c` satisfies"),
+        "{}",
+        stderr(&o)
+    );
+}

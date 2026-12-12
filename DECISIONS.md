@@ -299,6 +299,17 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
   - Prints each change (`updated a 1.0.0 -> 1.1.0`).
   - chun.toml is never changed. To move past a range, use `chun add
     pkg@range`. (This is Bun's `update` without `--latest`.)
+- **Resolver** (chun-kgg): a depth-first backtracking search.
+  - Packages are decided in name order. Candidates go pinned version first,
+    then newest first.
+  - A choice must satisfy every known constraint on it, and its dependencies
+    must accept what is already chosen.
+  - Deterministic for the same index, manifest and lock.
+  - If no solution exists, the first conflict met is reported, in the same
+    format as before. A 200,000-step budget turns a pathological index into
+    an error instead of a hang.
+  - Tested with a graph that only backtracking solves; the old greedy
+    resolver fails it.
 - **Index location** (owner decision, 2026-12-12; Bun layers bunfig.toml,
   a user file and env vars). chun uses two of those layers:
   - In chun.toml: `[registry] index = "<url or path>"` and
@@ -334,7 +345,8 @@ with a regression test:
 7. The resolver kept constraints from replaced choices and could report false
    conflicts. Constraints are now recomputed from reachable choices, and a
    conflict is reported only when no pending package can progress.
-   **[open]** There is still no general backtracking.
+   Since chun-kgg (owner decision, 2026-12-12), resolution is a full
+   backtracking search; see D10.
 8. `chun test` could hang in the import-prepare step regardless of
    `--timeout`. It is now bounded by the same timeout.
 9. A test file calling `(exit 0)` halfway was reported as PASS. The driver now
