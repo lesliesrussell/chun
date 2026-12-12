@@ -12,6 +12,17 @@ use std::path::Path;
 fn tarball(files: &[(&str, &str)]) -> Vec<u8> {
     let mut b = tar::Builder::new(Vec::new());
     for (path, body) in files {
+        // chun-3ie: a body "<rodir>" makes a read-only directory entry.
+        if *body == "<rodir>" {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Directory);
+            h.set_size(0);
+            h.set_mode(0o555);
+            h.set_mtime(0);
+            h.set_cksum();
+            b.append_data(&mut h, path, &[][..]).unwrap();
+            continue;
+        }
         // chun-3ie: a body "->TARGET" makes a symlink entry.
         if let Some(target) = body.strip_prefix("->") {
             let mut h = tar::Header::new_gnu();
@@ -880,10 +891,14 @@ fn r7rs_conversion_review_fixes() {
     );
     let base = pkg_with(
         "r7base",
-        &[(
-            "scheme/base.sls",
-            "(library (scheme base) (export define begin quote list) (import (rnrs)))",
-        )],
+        &[
+            (
+                "scheme/base.sls",
+                "(library (scheme base) (export define begin quote list) (import (rnrs)))",
+            ),
+            ("ro/", "<rodir>"),
+            ("ro/notes.txt", "in a read-only dir"),
+        ],
     );
     let mut r7 = pkg_with(
         "r7fix",
@@ -968,6 +983,9 @@ fn r7rs_conversion_review_fixes() {
         r#"(("a|b" c\x7C;d #\nul) from-sld from-sls)"#
     );
 
+    // A read-only directory in an archive neither blocks unpacking nor the
+    // rebuild of the tree on the next install.
+    ok(&s.chun("demo", &["install"]));
     let o = add(&s, "demo", &idx, &["shadow"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(

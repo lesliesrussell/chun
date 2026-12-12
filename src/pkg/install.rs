@@ -152,7 +152,10 @@ fn extract(bytes: &[u8], url: &str, dest: &Path) -> Result<(), String> {
     for entry in ar.entries().map_err(|e| e.to_string())? {
         let mut entry = entry.map_err(|e| e.to_string())?;
         let t = entry.header().entry_type();
-        if t.is_symlink() || t.is_hard_link() {
+        // Directory entries are skipped too: unpack_in creates parents with
+        // normal permissions, so a read-only directory in the archive can
+        // neither block its own files nor the next install's cleanup.
+        if t.is_symlink() || t.is_hard_link() || t.is_dir() {
             continue;
         }
         entry.unpack_in(dest).map_err(|e| e.to_string())?;
