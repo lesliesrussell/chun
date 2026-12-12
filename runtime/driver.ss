@@ -39,6 +39,12 @@
     (and (message-condition? c)
          (let ([msg (condition-message c)])
            (cond
+             ;; chun-7e3
+             [(and (string? msg) (irritants-condition? c)
+                   (equal? msg "library ~s not found")
+                   (let ([n (condition-irritants c)])
+                     (and (pair? n) (pair? (car n)) (eq? (caar n) 'scheme))))
+              "R7RS standard libraries such as (scheme base) come from a package: run `chun add akku-r7rs`"]
              [(and (string? msg) (irritants-condition? c)
                    (equal? msg "library ~s not found"))
               (format "check the import spelling; a library (a b c) lives at <libdir>/a/b/c.sls. ~

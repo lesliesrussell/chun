@@ -166,11 +166,143 @@ impl Project {
             let rel = d.strip_prefix(&self.root).unwrap_or(d);
             v.push((d.clone(), obj.join(rel)));
         }
+        // chun-7e3: R7RS libraries of the project, converted.
+        if let Err(e) = self.sync_r7() {
+            crate::fail(&e, None);
+        }
+        let r7 = self.state_dir().join("r7");
+        if r7.is_dir() {
+            v.push((r7, obj.join("r7")));
+        }
         let deps = self.state_dir().join("deps").join("lib");
         if deps.is_dir() {
             v.push((deps, obj.join("deps")));
         }
         v
+    }
+
+    // chun-7e3
+    /// Converts the project's R7RS `.sld` libraries into .chun/r7, at the
+    /// path Chez derives from each library's name. Files are rewritten only
+    /// when their content changes (so objects stay fresh), and outputs whose
+    /// source is gone are deleted. A conversion error is an error: this is
+    /// the user's own code.
+    fn sync_r7(&self) -> Result<(), String> {
+        let out = self.state_dir().join("r7");
+        let mut wanted: std::collections::BTreeMap<PathBuf, (Vec<u8>, String)> =
+            std::collections::BTreeMap::new();
+        for dir in &self.lib_dirs {
+            let mut rels = Vec::new();
+            find_sld(dir, Path::new(""), &mut rels);
+            if rels.is_empty() {
+                continue;
+            }
+            let tmp = self.state_dir().join("r7.tmp");
+            let _ = fs::remove_dir_all(&tmp);
+            let exe = std::env::current_exe().map_err(|e| format!("cannot locate chun: {e}"))?;
+            let o = std::process::Command::new(exe)
+                .args(["__driver", "r7-translate", "--"])
+                .arg(dir)
+                .arg(&tmp)
+                .args(&rels)
+                .output()
+                .map_err(|e| format!("converting R7RS libraries: {e}"))?;
+            if !o.status.success() {
+                return Err(format!(
+                    "converting R7RS libraries in {} failed:\n{}",
+                    dir.display(),
+                    String::from_utf8_lossy(&o.stderr)
+                ));
+            }
+            let shown = |rel: &str| {
+                dir.strip_prefix(&self.root)
+                    .unwrap_or(dir)
+                    .join(rel)
+                    .display()
+                    .to_string()
+            };
+            for line in String::from_utf8_lossy(&o.stdout).lines() {
+                let f: Vec<&str> = line.split('\t').collect();
+                match f.as_slice() {
+                    ["R", rel, _orig, name @ ..] if !name.is_empty() => {
+                        if name.iter().any(|c| {
+                            c.is_empty() || *c == "." || *c == ".." || c.contains(['/', '\\'])
+                        }) {
+                            return Err(format!(
+                                "{}: library name part is not a plain file name",
+                                shown(rel)
+                            ));
+                        }
+                        let target = out.join(format!("{}.sls", name.join("/")));
+                        let body = fs::read(tmp.join(format!("{rel}.sls")))
+                            .map_err(|e| format!("{}: converted file missing: {e}", shown(rel)))?;
+                        if let Some((_, other)) = wanted.insert(target, (body, shown(rel))) {
+                            return Err(format!(
+                                "{} and {} both define library ({})",
+                                other,
+                                shown(rel),
+                                name.join(" ")
+                            ));
+                        }
+                    }
+                    ["E", rel, msg @ ..] => {
+                        return Err(format!("{}: {}", shown(rel), msg.join(" ")));
+                    }
+                    _ => {}
+                }
+            }
+            let _ = fs::remove_dir_all(&tmp);
+        }
+        if wanted.is_empty() {
+            let _ = fs::remove_dir_all(&out);
+            return Ok(());
+        }
+        for (target, (body, _)) in &wanted {
+            if fs::read(target).is_ok_and(|cur| &cur == body) {
+                continue;
+            }
+            fs::create_dir_all(target.parent().unwrap())
+                .and_then(|_| fs::write(target, body))
+                .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        }
+        remove_unwanted(&out, &wanted);
+        Ok(())
+    }
+}
+
+// chun-7e3: `.sld` files under dir (relative paths), skipping hidden dirs.
+fn find_sld(root: &Path, rel: &Path, out: &mut Vec<String>) {
+    let Ok(rd) = fs::read_dir(root.join(rel)) else {
+        return;
+    };
+    let mut es: Vec<_> = rd.flatten().collect();
+    es.sort_by_key(|e| e.file_name());
+    for e in es {
+        let name = e.file_name();
+        let r = rel.join(&name);
+        match e.file_type() {
+            Ok(t) if t.is_dir() && !name.to_string_lossy().starts_with('.') => {
+                find_sld(root, &r, out)
+            }
+            Ok(t) if t.is_file() && r.extension().is_some_and(|x| x == "sld") => {
+                out.push(r.to_string_lossy().into_owned())
+            }
+            _ => {}
+        }
+    }
+}
+
+// chun-7e3
+fn remove_unwanted(dir: &Path, wanted: &std::collections::BTreeMap<PathBuf, (Vec<u8>, String)>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            remove_unwanted(&p, wanted);
+            let _ = fs::remove_dir(&p); // only if now empty
+        } else if !wanted.contains_key(&p) {
+            let _ = fs::remove_file(&p);
+        }
     }
 }
 

@@ -473,8 +473,16 @@ of the Akku index: 290 snow-fort packages, all depending on `akku-r7rs`.
 - **Known limitations, shared with Akku:**
   - R7RS self-evaluating vector literals (`#(1 2)` unquoted) are a syntax
     error in Chez.
-  - R7RS projects (`define-library` in chun's own `src/`) are not converted.
-    Only packages are. **[open]** Do you want that for project code too?
+- **Project code too** (chun-7e3, owner decision 2026-12-12):
+  - `.sld` files in the project's library dirs are converted, before each
+    `run`, `build` and `test`, into `.chun/r7/` at the path Chez derives from
+    the library name. That dir is searched after `src/`.
+  - Outputs are rewritten only when their content changes, so compiled
+    objects stay fresh. Converted files whose source is gone are deleted.
+  - In your own code a conversion error is an error (packages skip with a
+    warning), and two files defining one library are refused.
+  - Importing `(scheme ...)` without akku-r7rs gets a hint to
+    `chun add akku-r7rs`.
 - **Evidence.**
   - Offline test with a fixture: includes, include-ci, cond-expand, numeric
     names, a `(srfi N)` import, `#u8`, `#\null`, a `|a\|b\x41;|` symbol, a skipped

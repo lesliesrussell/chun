@@ -190,3 +190,75 @@ fn manifest_rejects_outside_lib_dirs_and_bad_names() {
         assert!(stderr(&o).contains(msg), "{}", stderr(&o));
     }
 }
+
+// chun-7e3
+#[test]
+fn project_r7rs_libraries_are_converted() {
+    let s = Sandbox::new("r7proj");
+    ok(&s.chun(".", &["init", "demo"]));
+    s.write(
+        "demo/src/demo/shapes.sld",
+        r#"(define-library (demo shapes)
+  (export area (rename area square-area) where)
+  (import (rnrs))
+  (include "shapes-impl.scm")
+  (cond-expand (chezscheme (begin (define where "chez"))) (else (begin (define where "?")))))"#,
+    );
+    s.write(
+        "demo/src/demo/shapes-impl.scm",
+        "(define (area s) (* s s))\n",
+    );
+    s.write(
+        "demo/src/main.ss",
+        "(import (rnrs) (demo shapes))\n(display (list (area 3) (square-area 4) where))\n",
+    );
+    assert_eq!(ok(&s.chun("demo", &["run"])), "(9 16 chez)");
+    s.write(
+        "demo/test/shapes.test.ss",
+        "(import (rnrs) (chun test) (demo shapes))\n(test \"area\" (assert-equal 25 (area 5)))\n",
+    );
+    ok(&s.chun("demo", &["test"]));
+    ok(&s.chun("demo", &["build"]));
+    assert_eq!(
+        ok(&s.cmd(s.path("demo/build/demo").to_str().unwrap(), ".", &[])),
+        "(9 16 chez)"
+    );
+
+    // Editing an included file is picked up.
+    s.write(
+        "demo/src/demo/shapes-impl.scm",
+        "(define (area s) (+ s s))\n",
+    );
+    assert_eq!(ok(&s.chun("demo", &["run"])), "(6 8 chez)");
+
+    // A broken library names the file; two files for one library are refused.
+    s.write(
+        "demo/src/demo/broken.sld",
+        "(define-library (demo broken) (export) (import (rnrs)) (include \"nope.scm\"))",
+    );
+    let o = s.chun("demo", &["run"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("src/demo/broken.sld"), "{}", stderr(&o));
+    std::fs::remove_file(s.path("demo/src/demo/broken.sld")).unwrap();
+    s.write(
+        "demo/src/demo/again.sld",
+        "(define-library (demo shapes) (export) (import (rnrs)))",
+    );
+    let o = s.chun("demo", &["run"]);
+    assert!(
+        stderr(&o).contains("both define library (demo shapes)"),
+        "{}",
+        stderr(&o)
+    );
+    std::fs::remove_file(s.path("demo/src/demo/again.sld")).unwrap();
+
+    // Deleting the library makes it disappear (no stale converted copy).
+    std::fs::remove_file(s.path("demo/src/demo/shapes.sld")).unwrap();
+    let o = s.chun("demo", &["run"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("library (demo shapes) not found"),
+        "{}",
+        stderr(&o)
+    );
+}
