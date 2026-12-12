@@ -1,0 +1,6 @@
+# chun-giv
+/target/
+spike/build/
+spike/hello-linux
+.DS_Store
+.omc/
