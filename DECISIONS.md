@@ -67,8 +67,8 @@ container, the binary runs in a bare `debian:trixie-slim` (no `cc`, no
   embedded runtime is identical everywhere. Linux builds use
   `./configure --disable-x11 --disable-curses`, so the kernel needs no
   ncurses/tinfo (often missing from minimal images). The cost: no expression
-  editor in a Linux REPL. The macOS build uses Homebrew's 10.4.1, which links
-  the system `libncurses` that every Mac has.
+  editor in a Linux REPL. The macOS build uses Chez 10.4.1 built from source for macOS 11 (`just
+  chez-macos`, D15), also without curses.
 - Linux executables are fully static (musl). See D15: owner decision
   2026-12-12, "they should run in any distro". (The spike's original glibc
   build is kept in `spike/` as the record of the spike.)
@@ -524,9 +524,24 @@ Owner decision (2026-12-12): "they should run in any distro".
 - **Licensing:** the per-build NOTICE gains musl's COPYRIGHT (MIT, verbatim
   from the 1.2.5 release; `third_party/musl/`) on Linux builds (D12).
 - **macOS stays dynamic** against libSystem: Apple supports no static
-  libc, and libSystem is on every Mac. Outputs need macOS 11+ (Homebrew Chez's
-  deployment target). **[open]** Pin `-mmacosx-version-min` if you need older
-  macOS.
+  libc, and libSystem is on every Mac.
+- **macOS 11 and later** (chun-i8d, owner decision 2026-12-12). A correction
+  first: this section used to claim outputs needed macOS 11+, which was wrong.
+  Homebrew's Chez is compiled for the macOS it was built on (27), so chun and
+  its outputs needed macOS 27. Now:
+  - `just chez-macos` (`ci/build-chez-macos.sh`) builds Chez 10.4.1 from the
+    upstream release with `MACOSX_DEPLOYMENT_TARGET=11.0`
+    (`--disable-curses`), into `~/.cache/chun-dev/`.
+  - On macOS, build.rs uses only that build. It refuses any `libkernel.a`
+    whose objects target a newer macOS (checked with `otool`), so a
+    Homebrew Chez can't sneak back in.
+  - `.cargo/config.toml` sets the deployment target for chun itself, and
+    `chun build` links outputs with `-mmacosx-version-min=11.0`.
+  - Verified: chun and a built program both carry `minos 11.0` and link
+    only libSystem and libiconv. Both run on this macOS 27 (a minimum
+    target, not a fixed version). Not run on an actual macOS 11 machine.
+  - macOS 11 is the oldest release on Apple Silicon. Intel Macs are not
+    built or tested here.
 - **Evidence** (`just e2e-linux`, arm64):
   - chun is built in the musl builder and checked static (no `INTERP`, no
     `NEEDED`).

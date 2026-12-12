@@ -54,6 +54,12 @@ fmt-check:
 [group('verify')]
 check: fmt-check lint test build
 
+# chun-i8d
+# Build Chez 10.4.1 for macOS 11+ into ~/.cache/chun-dev (needed once before building chun on macOS)
+[group('setup')]
+chez-macos:
+    ci/build-chez-macos.sh
+
 # Spike acceptance test on this Mac (Chez hidden by a sandbox)
 [group('verify')]
 spike-test:

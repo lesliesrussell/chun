@@ -73,7 +73,7 @@ const STATIC_MUSL: bool = cfg!(target_env = "musl");
 
 /// System libraries the Chez kernel needs (matches build.rs).
 const SYSLIBS: &[&str] = if cfg!(target_os = "macos") {
-    &["-lm", "-liconv", "-lncurses"]
+    &["-lm", "-liconv"]
 } else {
     &["-lm", "-ldl", "-lpthread", "-lrt"]
 };
@@ -205,6 +205,10 @@ pub fn main(args: &[String]) -> i32 {
         .arg("-Wl,--end-group")
         .arg(tc.join("musl-crtn.o"));
     } else {
+        if cfg!(target_os = "macos") {
+            // chun-i8d: outputs run on the same macOS versions as chun.
+            cmd.arg(concat!("-mmacosx-version-min=", env!("CHUN_MACOS_MIN")));
+        }
         cmd.arg(tc.join("app_main.c"))
             .arg(&blobs)
             .arg(tc.join("libkernel.a"))
