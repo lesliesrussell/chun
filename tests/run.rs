@@ -143,3 +143,50 @@ fn run_works_with_chez_hidden() {
         assert_eq!(ok(&o), "Hello, bare!\n");
     }
 }
+
+// chun-icx
+#[test]
+fn deleted_library_is_not_loaded_from_stale_object() {
+    let s = Sandbox::new("stale");
+    ok(&s.chun(".", &["init", "demo"]));
+    ok(&s.chun("demo", &["run"]));
+    std::fs::remove_file(s.path("demo/src/demo/greet.sls")).unwrap();
+    let o = s.chun("demo", &["run"]);
+    assert_eq!(
+        o.status.code(),
+        Some(1),
+        "ran from a stale object: {}",
+        stdout(&o)
+    );
+    assert!(
+        stderr(&o).contains("library (demo greet) not found"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+// chun-icx
+#[test]
+fn manifest_rejects_outside_lib_dirs_and_bad_names() {
+    let s = Sandbox::new("manifest");
+    ok(&s.chun(".", &["init", "demo"]));
+    let m = std::fs::read_to_string(s.path("demo/chun.toml")).unwrap();
+    for (from, to, msg) in [
+        (
+            "libs = [\"src\"]",
+            "libs = [\"src\", \"../shared\"]",
+            "must be a relative path inside the project",
+        ),
+        (
+            "libs = [\"src\"]",
+            "libs = [\"/tmp\"]",
+            "must be a relative path inside the project",
+        ),
+        ("name = \"demo\"", "name = \"../../x\"", "package name"),
+    ] {
+        std::fs::write(s.path("demo/chun.toml"), m.replace(from, to)).unwrap();
+        let o = s.chun("demo", &["run"]);
+        assert_eq!(o.status.code(), Some(1));
+        assert!(stderr(&o).contains(msg), "{}", stderr(&o));
+    }
+}

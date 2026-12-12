@@ -71,7 +71,12 @@ fn registry(s: &Sandbox, pkgs: &[Pkg]) -> String {
     std::fs::create_dir_all(&dir).unwrap();
     let mut by: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for p in pkgs {
-        let file = dir.join(format!("{}_{}.{}", p.name, p.version, p.ext));
+        let file = dir.join(format!(
+            "{}_{}.{}",
+            p.name,
+            p.version.replace(['/', '+'], "_"),
+            p.ext
+        ));
         std::fs::write(&file, &p.archive).unwrap();
         let sum = if p.bad_sum {
             "0".repeat(64)
@@ -360,5 +365,207 @@ fn real_akku_chez_srfi() {
     assert_eq!(
         ok(&s.cmd(s.path("demo/build/demo").to_str().unwrap(), ".", &[])),
         "(6 007)"
+    );
+}
+
+// ---- chun-icx: regression tests for the independent review ----
+
+fn simple(
+    name: &'static str,
+    version: &'static str,
+    deps: &'static [(&'static str, &'static str)],
+) -> Pkg<'static> {
+    let src = format!(
+        "(library ({name}) (export v) (import (chezscheme)) (define v \"{name}@{version}\"))"
+    );
+    let file = Box::leak(format!("{name}.sls").into_boxed_str());
+    Pkg {
+        name,
+        version,
+        archive: gz(tarball(&[(file, &src)])),
+        ext: "tgz",
+        deps,
+        bad_sum: false,
+    }
+}
+
+fn pkg_with(name: &'static str, files: &[(&str, &str)]) -> Pkg<'static> {
+    Pkg {
+        name,
+        version: "1.0.0",
+        archive: gz(tarball(files)),
+        ext: "tgz",
+        deps: &[],
+        bad_sum: false,
+    }
+}
+
+#[test]
+fn library_names_cannot_write_outside_deps() {
+    let s = Sandbox::new("r-escape");
+    let victim = s.path("victim");
+    let abs = format!(
+        "(library (|{}| x) (export) (import (chezscheme)))",
+        victim.display()
+    );
+    let idx = registry(
+        &s,
+        &[
+            pkg_with("abs", &[("x.sls", &abs), ("payload.txt", "owned")]),
+            pkg_with(
+                "dots",
+                &[(
+                    "y.sls",
+                    "(library (|..| |..| y) (export) (import (chezscheme)))",
+                )],
+            ),
+        ],
+    );
+    ok(&s.chun(".", &["init", "demo"]));
+    for p in ["abs", "dots"] {
+        let o = add(&s, "demo", &idx, &[p]);
+        assert_eq!(o.status.code(), Some(1), "{p}: {}", stderr(&o));
+        assert!(
+            stderr(&o).contains("not a plain file name"),
+            "{}",
+            stderr(&o)
+        );
+    }
+    assert!(!victim.exists(), "package wrote outside the project");
+    assert!(!s.path("y.sls").exists() && !s.path("demo/y.sls").exists());
+}
+
+#[test]
+fn versions_cannot_escape_and_bad_locks_fail_loudly() {
+    let s = Sandbox::new("r-version");
+    let mut p = simple("pv", "1.0.0", &[]);
+    p.version = "1.0.0+/../../../../esc";
+    let idx = registry(&s, &[p, simple("ok", "1.0.0", &[])]);
+    ok(&s.chun(".", &["init", "demo"]));
+    let o = add(&s, "demo", &idx, &["pv"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("not in the akku index"),
+        "{}",
+        stderr(&o)
+    );
+    assert!(!s.path("esc").exists());
+
+    ok(&add(&s, "demo", &idx, &["ok"]));
+    let lock = read(&s, "demo/chun.lock");
+    let evil = lock.replace("version = \"1.0.0\"", "version = \"../../../outside\"");
+    std::fs::write(s.path("demo/chun.lock"), &evil).unwrap();
+    let o = s.cmd_env(chun(), "demo", &["install"], &[("CHUN_AKKU_INDEX", &idx)]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("invalid version"), "{}", stderr(&o));
+    assert!(!s.path("outside").exists());
+
+    // An unreadable lock is an error, not "no lock": it is never discarded.
+    std::fs::write(s.path("demo/chun.lock"), [0xff, 0xfe, 0x00]).unwrap();
+    let o = s.cmd_env(chun(), "demo", &["install"], &[("CHUN_AKKU_INDEX", &idx)]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("cannot read"), "{}", stderr(&o));
+    assert_eq!(
+        std::fs::read(s.path("demo/chun.lock")).unwrap(),
+        [0xff, 0xfe, 0x00]
+    );
+}
+
+#[test]
+fn removing_a_dependency_removes_it() {
+    let s = Sandbox::new("r-remove");
+    let idx = registry(&s, &[simple("a", "1.0.0", &[]), simple("b", "1.0.0", &[])]);
+    ok(&s.chun(".", &["init", "demo"]));
+    ok(&add(&s, "demo", &idx, &["a", "b"]));
+    s.write(
+        "demo/src/main.ss",
+        "(import (chezscheme) (b))\n(display v)\n",
+    );
+    assert_eq!(ok(&s.chun("demo", &["run"])), "b@1.0.0");
+    let m = read(&s, "demo/chun.toml").replace("b = \"^1.0.0\"\n", "");
+    std::fs::write(s.path("demo/chun.toml"), m).unwrap();
+    // Offline: removal must not need the index.
+    let out = ok(&s.cmd_env(
+        chun(),
+        "demo",
+        &["install"],
+        &[("CHUN_AKKU_INDEX", "/nonexistent")],
+    ));
+    assert!(out.contains("removed 1 package"), "{out}");
+    assert!(!read(&s, "demo/chun.lock").contains("name = \"b\""));
+    let o = s.chun("demo", &["run"]);
+    assert_eq!(
+        o.status.code(),
+        Some(1),
+        "removed package still importable: {}",
+        stdout(&o)
+    );
+    assert!(
+        stderr(&o).contains("library (b) not found"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+#[test]
+fn resolver_retracts_constraints_of_replaced_choices() {
+    let s = Sandbox::new("r-resolve");
+    let idx = registry(
+        &s,
+        &[
+            simple("a", "1.0.0", &[]),
+            simple("a", "2.0.0", &[("x", "^2.0.0")]),
+            simple("x", "2.0.0", &[("zz", "^2.0.0")]),
+            simple("z", "1.0.0", &[("a", "^1.0.0")]),
+            simple("zz", "1.0.0", &[]),
+            simple("zz", "2.0.0", &[]),
+        ],
+    );
+    ok(&s.chun(".", &["init", "demo"]));
+    ok(&add(&s, "demo", &idx, &["a@*", "z@*", "zz@^1.0.0"]));
+    let lock = read(&s, "demo/chun.lock");
+    assert!(lock.contains("name = \"a\"\nversion = \"1.0.0\""), "{lock}");
+    assert!(!lock.contains("name = \"x\""), "{lock}");
+}
+
+#[test]
+fn other_implementation_files_are_not_installed() {
+    let s = Sandbox::new("r-impl");
+    let idx = registry(
+        &s,
+        &[pkg_with(
+            "p",
+            &[
+                ("p/x.sls", "(library (p x) (export) (import (chezscheme)))"),
+                ("p/x.guile.sls", "(library (p x) (export) (import (rnrs)))"),
+            ],
+        )],
+    );
+    ok(&s.chun(".", &["init", "demo"]));
+    ok(&add(&s, "demo", &idx, &["p"]));
+    assert!(s.path("demo/.chun/deps/lib/p/x.sls").is_file());
+    assert!(!s.path("demo/.chun/deps/lib/p/x.guile.sls").exists());
+}
+
+#[test]
+fn malformed_dependency_drops_the_release() {
+    let s = Sandbox::new("r-depends");
+    let idx = registry(
+        &s,
+        &[
+            simple("m", "1.0.0", &[("x", "^1.0.0")]),
+            simple("x", "1.0.0", &[]),
+        ],
+    );
+    let text = std::fs::read_to_string(&idx)
+        .unwrap()
+        .replace("(\"x\" \"^1.0.0\")", "(\"x\" (weird form))");
+    std::fs::write(&idx, text).unwrap();
+    ok(&s.chun(".", &["init", "demo"]));
+    let o = add(&s, "demo", &idx, &["m"]);
+    assert_eq!(
+        o.status.code(),
+        Some(1),
+        "release with unreadable depends was installed"
     );
 }

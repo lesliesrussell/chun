@@ -114,7 +114,9 @@ pub fn main(args: &[String]) -> i32 {
         "optimize-level".into(),
         level.clone(),
     ];
-    dargs.extend(project::lib_args(&p.library_dirs(&objdir, &[])));
+    let dirs = p.library_dirs(&objdir, &[]);
+    project::prune_stale_objects(&dirs); // chun-icx
+    dargs.extend(project::lib_args(&dirs));
     dargs.extend(["--".into(), s(&p.entry), s(&objdir), s(&app)]);
     let code = chez::run_driver(&dargs);
     if code != 0 {

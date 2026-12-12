@@ -46,6 +46,14 @@ impl Project {
         let get = |k: &str| pkg.get(k).and_then(|v| v.as_str()).map(str::to_string);
         let name =
             get("name").ok_or_else(|| format!("{}: [package] needs a `name`", path.display()))?;
+        // chun-icx: the name becomes a library prefix and the default build
+        // output file name, so the init rule applies to every manifest.
+        if !crate::init::valid_name(&name) {
+            return Err(format!(
+                "{}: package name {name:?} is invalid: use lowercase letters, digits and `-`, starting with a letter",
+                path.display()
+            ));
+        }
         let entry = root.join(get("entry").unwrap_or_else(|| "src/main.ss".into()));
         let libs: Vec<String> = match pkg.get("libs") {
             None => vec!["src".into()],
@@ -54,6 +62,25 @@ impl Project {
                 .and_then(|a| a.iter().map(|x| x.as_str().map(str::to_string)).collect())
                 .ok_or_else(|| format!("{}: `libs` must be an array of strings", path.display()))?,
         };
+        // chun-icx: library dirs must be relative and inside the project, so
+        // their objects land in .chun/obj (never next to sources, never shared
+        // between optimize levels).
+        for l in &libs {
+            let lp = Path::new(l);
+            if lp.as_os_str().is_empty()
+                || !lp.components().all(|c| {
+                    matches!(
+                        c,
+                        std::path::Component::Normal(_) | std::path::Component::CurDir
+                    )
+                })
+            {
+                return Err(format!(
+                    "{}: libs entry {l:?} must be a relative path inside the project (no `..`, not absolute)",
+                    path.display()
+                ));
+            }
+        }
         // chun-q6d
         let mut deps = std::collections::BTreeMap::new();
         if let Some(t) = doc.get("dependencies") {
@@ -100,6 +127,45 @@ impl Project {
             v.push((deps, obj.join("deps")));
         }
         v
+    }
+}
+
+/// chun-icx: deletes compiled objects whose source library no longer exists.
+/// Chez's library manager happily loads an object without its source, so a
+/// deleted library (or a removed package) would otherwise keep working.
+pub fn prune_stale_objects(dirs: &[(PathBuf, PathBuf)]) {
+    fn walk(src: &Path, obj: &Path, rel: &Path) {
+        let Ok(rd) = fs::read_dir(obj.join(rel)) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let r = rel.join(&name);
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                walk(src, obj, &r);
+                continue;
+            }
+            let stem = if let Some(s) = name
+                .strip_suffix(".chezscheme.so")
+                .or(name.strip_suffix(".chezscheme.wpo"))
+            {
+                vec![format!("{s}.chezscheme.sls")]
+            } else if let Some(s) = name.strip_suffix(".so").or(name.strip_suffix(".wpo")) {
+                [".ss", ".sls", ".scm", ".sch"]
+                    .iter()
+                    .map(|x| format!("{s}{x}"))
+                    .collect()
+            } else {
+                continue;
+            };
+            let dir = src.join(rel);
+            if !stem.iter().any(|f| dir.join(f).is_file()) {
+                let _ = fs::remove_file(obj.join(&r));
+            }
+        }
+    }
+    for (src, obj) in dirs {
+        walk(src, obj, Path::new(""));
     }
 }
 

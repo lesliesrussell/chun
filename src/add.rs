@@ -126,12 +126,23 @@ pub fn install_cmd(args: &[String]) -> i32 {
     }
     let lock = Lock::read(&p.root).unwrap_or_else(|e| fail(&e, None));
     if let Some(l) = lock.as_ref().filter(|l| satisfies(l, &roots)) {
-        install::install(&p.state_dir(), &cache_dir(), &l.packages)
+        // chun-icx: packages no longer reachable from chun.toml are dropped
+        // (no index needed to remove something).
+        let pruned = prune_lock(l, &roots);
+        install::install(&p.state_dir(), &cache_dir(), &pruned.packages)
             .unwrap_or_else(|e| fail(&e, None));
+        let removed = l.packages.len() - pruned.packages.len();
+        if removed > 0 {
+            write(&p.root.join(LOCKFILE), &pruned.render());
+            println!(
+                "removed {removed} package{} no longer required",
+                plural(removed)
+            );
+        }
         println!(
             "installed {} package{} from {LOCKFILE}",
-            l.packages.len(),
-            plural(l.packages.len())
+            pruned.packages.len(),
+            plural(pruned.packages.len())
         );
         return 0;
     }
@@ -172,6 +183,24 @@ fn satisfies(l: &Lock, roots: &BTreeMap<String, Range>) -> bool {
         && l.packages
             .iter()
             .all(|p| p.deps.iter().all(|d| by.contains_key(d.as_str())))
+}
+
+/// chun-icx: the lock restricted to packages reachable from the roots.
+fn prune_lock(l: &Lock, roots: &BTreeMap<String, Range>) -> Lock {
+    let by: BTreeMap<&str, &crate::pkg::lock::Locked> =
+        l.packages.iter().map(|p| (p.name.as_str(), p)).collect();
+    let mut keep = std::collections::BTreeSet::new();
+    let mut stack: Vec<&str> = roots.keys().map(String::as_str).collect();
+    while let Some(n) = stack.pop() {
+        if keep.insert(n)
+            && let Some(p) = by.get(n)
+        {
+            stack.extend(p.deps.iter().map(String::as_str));
+        }
+    }
+    let mut out = l.clone();
+    out.packages.retain(|p| keep.contains(p.name.as_str()));
+    out
 }
 
 fn plural(n: usize) -> &'static str {

@@ -84,8 +84,16 @@ impl Lock {
 
     pub fn read(root: &Path) -> Result<Option<Lock>, String> {
         let path = root.join(LOCKFILE);
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return Ok(None);
+        // chun-icx: only "no such file" means no lock; anything else is loud.
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                return Err(format!(
+                    "cannot read {}: {e}\n  hint: fix its permissions or encoding; chun will not discard it",
+                    path.display()
+                ));
+            }
         };
         let bad = |what: &str| {
             format!(
@@ -119,13 +127,29 @@ impl Lock {
                             .collect()
                     })
                     .unwrap_or_default();
-                packages.push(Locked {
+                let l = Locked {
                     name: gs(t, "name")?,
                     version: gs(t, "version")?,
                     url: gs(t, "url")?,
                     sha256: gs(t, "sha256")?,
                     deps,
-                });
+                };
+                // chun-icx: these fields reach file names; validate them.
+                if super::semver::Version::parse(&l.version).is_err() {
+                    return Err(bad(&format!(
+                        "invalid version {:?} for {}",
+                        l.version, l.name
+                    )));
+                }
+                if l.sha256.len() != 64
+                    || !l
+                        .sha256
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+                {
+                    return Err(bad(&format!("invalid sha256 for {}", l.name)));
+                }
+                packages.push(l);
             }
         }
         Ok(Some(Lock {

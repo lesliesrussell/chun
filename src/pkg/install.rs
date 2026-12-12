@@ -221,6 +221,17 @@ fn place(
             ours.push(l);
         }
     }
+    // chun-icx: library names come from the package and become paths, so
+    // every component must be a plain file name (no `/`, `..`, absolute).
+    for l in &ours {
+        if let Some(bad) = l.name.iter().find(|c| !safe_component(c)) {
+            return Err(format!(
+                "{}@{}: library name in {} has a component that is not a plain file name: {bad:?}\n  \
+                 hint: refusing to install a package whose library names would write outside .chun/deps",
+                p.name, p.version, l.rel
+            ));
+        }
+    }
     if ours.is_empty() {
         return Err(if r7 > 0 {
             format!(
@@ -266,8 +277,15 @@ fn place(
         for o in offset {
             dst.push(o);
         }
-        for f in files.iter().filter(|f| f.starts_with(&prefix)) {
+        // chun-icx: files for other implementations are not placed at all.
+        let other_impl =
+            |f: &str| f.ends_with(".sls") && split_lib_path(f).1.is_some_and(|t| t != "chezscheme");
+        for f in files
+            .iter()
+            .filter(|f| f.starts_with(&prefix) && !other_impl(f))
+        {
             let target = dst.join(&f[prefix.len()..]);
+            inside(lib, &target)?;
             copy(
                 p,
                 &dir.join(f),
@@ -290,9 +308,32 @@ fn place(
             ".sls"
         };
         target.push(format!("{}{ext}", l.name[l.name.len() - 1]));
+        inside(lib, &target)?;
         copy(p, &dir.join(&l.rel), &target, true, owners)?;
     }
     Ok(())
+}
+
+/// chun-icx: a library-name component usable as one path segment.
+fn safe_component(c: &str) -> bool {
+    !c.is_empty() && c != "." && c != ".." && !c.contains(['/', '\\', '\0'])
+}
+
+/// chun-icx: defense in depth: `target` must stay lexically inside `root`.
+fn inside(root: &Path, target: &Path) -> Result<(), String> {
+    let ok = target.strip_prefix(root).is_ok_and(|r| {
+        r.components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "refusing to write {} outside {}",
+            target.display(),
+            root.display()
+        ))
+    }
 }
 
 fn copy(

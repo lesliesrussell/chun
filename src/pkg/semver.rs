@@ -42,7 +42,18 @@ impl Version {
     pub fn parse(s: &str) -> Result<Version, String> {
         let bad =
             || format!("`{s}` is not a semantic version (want MAJOR.MINOR.PATCH[-PRERELEASE])");
-        let core_pre = s.split('+').next().unwrap_or("");
+        // chun-icx: strict charset. Versions end up in file names, so nothing
+        // outside semver's [0-9A-Za-z.-] (plus one `+`) is ever accepted.
+        let (core_pre, build) = match s.split_once('+') {
+            Some((c, b)) => (c, Some(b)),
+            None => (s, None),
+        };
+        if let Some(b) = build
+            && b.split('.')
+                .any(|i| i.is_empty() || !i.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+        {
+            return Err(bad());
+        }
         let (core, pre) = match core_pre.split_once('-') {
             Some((c, p)) => (c, Some(p)),
             None => (core_pre, None),
@@ -59,7 +70,7 @@ impl Version {
             Some(p) => p
                 .split('.')
                 .map(|i| {
-                    if i.is_empty() {
+                    if i.is_empty() || !i.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
                         Err(bad())
                     } else if i.bytes().all(|b| b.is_ascii_digit()) {
                         i.parse().map(Ident::Num).map_err(|_| bad())
@@ -295,5 +306,22 @@ mod tests {
         );
         assert!(m("*", "3.1.4") && m("1.2.3", "1.2.3") && !m("=1.2.3", "1.2.4"));
         assert!(Range::parse("^1.2").is_err() && Version::parse("1.2").is_err());
+    }
+
+    #[test]
+    fn rejects_path_like_versions() {
+        // chun-icx
+        for v in [
+            "1.0.0+/../../esc",
+            "../../x",
+            "1.0.0-a/b",
+            "1.0.0+",
+            "1.0.0-",
+            "1.0.0-a..b",
+            "1.0.0 ",
+        ] {
+            assert!(Version::parse(v).is_err(), "{v} accepted");
+        }
+        assert!(Version::parse("1.0.0-akku.5+build.7").is_ok());
     }
 }

@@ -73,14 +73,22 @@ impl AkkuIndex {
                     push(current.take(), &mut by_name);
                     // Releases with versions or ranges we cannot parse are left
                     // out rather than guessed at.
-                    current = Version::parse(ver).ok().map(|version| Release {
-                        name: name.to_string(),
-                        version,
-                        url: url.to_string(),
-                        sha256: sha.to_lowercase(),
-                        deps: vec![],
-                    });
+                    // chun-icx: the sha256 becomes a cache file name.
+                    let sha_ok = sha.len() == 64 && sha.bytes().all(|c| c.is_ascii_hexdigit());
+                    current = Version::parse(ver)
+                        .ok()
+                        .filter(|_| sha_ok)
+                        .map(|version| Release {
+                            name: name.to_string(),
+                            version,
+                            url: url.to_string(),
+                            sha256: sha.to_lowercase(),
+                            deps: vec![],
+                        });
                 }
+                // chun-icx: a dependency form chun cannot read drops the whole
+                // release rather than installing it without that dependency.
+                ["BAD"] => current = None,
                 ["D", name, range] => {
                     if let Some(r) = current.as_mut() {
                         match Range::parse(range) {

@@ -28,6 +28,7 @@ pub fn main(args: &[String]) -> i32 {
         Some(p) => p.library_dirs(&p.state_dir().join("obj"), &[]),
         None => standalone_dirs(&file),
     };
+    project::prune_stale_objects(&dirs); // chun-icx
     let mut dargs = vec!["run".to_string()];
     dargs.extend(project::lib_args(&dirs));
     dargs.push("--".into());

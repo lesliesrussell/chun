@@ -268,7 +268,8 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
     unchanged under the library-name prefix its paths imply, and each R6RS
     library also gets a copy at the path Chez computes from its name
     (`srfi/:1/lists.sls`).
-  - `name.<impl>.sls` files for other implementations are not placed;
+  - `name.<impl>.sls` files for other implementations are not placed, in
+    either the tree copy or the name copy;
     `.chezscheme.sls` is kept, and Chez's own `library-extensions` prefers it.
   - Two packages providing the same library file is an error. Two packages
     shipping the same non-library file (README) means first in lock order
@@ -286,6 +287,43 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
 - **[open]** R7RS-only packages (most snow-fort entries) are rejected with a
   clear message. Supporting them means doing what `akku-r7rs` does
   (`define-library` → R6RS wrappers).
-- **[open]** No `chun remove`/`chun update` yet. Editing chun.toml followed by
-  `chun install` re-resolves. `CHUN_AKKU_INDEX` overrides the index location
+- **[open]** No `chun remove`/`chun update` yet. After deleting a dependency
+  from chun.toml, `chun install` drops it (and anything only it needed) from
+  chun.lock and the tree, offline. Adding or changing a range re-resolves. `CHUN_AKKU_INDEX` overrides the index location
   (mirror, file path, tests). Should it also be settable in chun.toml?
+
+## D11. Independent review and fixes [decided]
+
+A separate reviewer (given the code, not my conclusions) reported 12 findings,
+10 of them confirmed by running chun. All were fixed under bead `chun-icx`, each
+with a regression test:
+
+1. **Package install could write anywhere** through library-name components
+   (`(library (|/abs/dir| x))`, `|..|`). Every component must now be a plain
+   file name, and every write is checked to stay lexically inside
+   `.chun/deps/lib`.
+2. **Version strings could escape directories** (`1.0.0+/../../esc` from an
+   index or a hand-edited lock). Versions now use semver's strict character
+   set. chun.lock is validated on read (versions, sha256), and so are the
+   index's sha256 values.
+3. Removing a dependency from chun.toml did not remove it. Now pruned.
+4. **Deleted libraries kept working from stale `.so` files**, because Chez
+   loads an object without its source. `run`/`build`/`test` now delete objects
+   whose source is gone.
+5. `libs` entries outside the project put objects next to sources or shared
+   them across optimize levels. Now rejected: libs must be relative and inside
+   the project.
+6. An unreadable chun.lock was treated as absent and overwritten. Now an error.
+7. The resolver kept constraints from replaced choices and could report false
+   conflicts. Constraints are now recomputed from reachable choices, and a
+   conflict is reported only when no pending package can progress.
+   **[open]** There is still no general backtracking.
+8. `chun test` could hang in the import-prepare step regardless of
+   `--timeout`. It is now bounded by the same timeout.
+9. A test file calling `(exit 0)` halfway was reported as PASS. The driver now
+   writes an end marker; without it, the file is an error.
+10. Other-implementation files were copied by the tree copy. They are not now.
+11. Malformed `depends` entries were silently dropped, so a release could
+    install without that dependency. The release is now skipped.
+12. The package-name rule is now enforced on every manifest load, not only by
+    `chun init` (a name is also used as the default build output path).

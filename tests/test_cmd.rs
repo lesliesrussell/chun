@@ -166,3 +166,42 @@ fn filters_helpers_and_no_tests() {
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("no test files found"), "{}", stderr(&o));
 }
+
+// chun-icx
+#[test]
+fn early_exit_zero_is_not_a_pass() {
+    let s = project("t-early");
+    s.write(
+        "demo/test/early.test.ss",
+        "(import (chezscheme) (chun test))\n(test \"one\" (assert-true #t))\n(test \"two\" (exit 0))\n(test \"three\" (assert-equal 1 2))\n",
+    );
+    let o = s.chun("demo", &["test", "early", "--json"]);
+    assert_eq!(o.status.code(), Some(1));
+    let v = json(&o);
+    assert_eq!(v["files"][0]["status"], "error");
+    assert!(
+        v["files"][0]["note"]
+            .as_str()
+            .unwrap()
+            .contains("before reaching its end")
+    );
+}
+
+// chun-icx
+#[test]
+fn hanging_import_respects_timeout() {
+    let s = project("t-prephang");
+    s.write(
+        "demo/test/loop.sls",
+        "(library (loop) (export m) (import (chezscheme))\n  (define-syntax m (lambda (x) (let f () (f)))) (define dummy (m)))",
+    );
+    s.write(
+        "demo/test/h.test.ss",
+        "(import (chezscheme) (chun test) (loop))\n(test \"t\" (assert-true #t))\n",
+    );
+    let t0 = Instant::now();
+    let o = s.chun("demo", &["test", "h.test", "--timeout", "1", "--json"]);
+    assert!(t0.elapsed().as_secs() < 10, "chun test hung");
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(json(&o)["files"][0]["status"], "timeout");
+}

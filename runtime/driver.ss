@@ -86,6 +86,14 @@
     (command-line rest)
     (command-line-arguments (cdr rest))
     (load-program (car rest))
+    ;; chun-icx: under `chun test`, record that the file ran to the end, so a
+    ;; file that calls (exit 0) halfway is not mistaken for a pass.
+    (let ([report (getenv "CHUN_TEST_REPORT")])
+      (when (and report (not (string=? report "")))
+        (let ([p (open-file-output-port report (file-options no-fail no-truncate append)
+                   (buffer-mode block) (make-transcoder (utf-8-codec)))])
+          (put-string p "done\t\t0\t\n")
+          (close-port p))))
     (exit 0))
 
   ;; chun-il6
@@ -152,8 +160,11 @@
           (printf "P\t~a\t~a\t~a\t~a~%" (name->string name) (car ver) (car url) (car sha))
           (for-each
             (lambda (d)
-              (when (and (list? d) (= (length d) 2) (string? (cadr d)))
-                (printf "D\t~a\t~a~%" (name->string (car d)) (cadr d))))
+              ;; chun-icx: report unreadable forms instead of dropping them.
+              (if (and (list? d) (= (length d) 2) (string? (cadr d))
+                       (or (string? (car d)) (list? (car d))))
+                  (printf "D\t~a\t~a~%" (name->string (car d)) (cadr d))
+                  (printf "BAD~%")))
             (or (field 'depends vf) '())))))
     (call-with-input-file (car rest)
       (lambda (in)

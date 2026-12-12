@@ -103,7 +103,9 @@ pub fn main(args: &[String]) -> i32 {
     if p.root.join("test").is_dir() {
         extra.push(p.root.join("test"));
     }
-    let lib_args = project::lib_args(&p.library_dirs(&p.state_dir().join("obj"), &extra));
+    let dirs = p.library_dirs(&p.state_dir().join("obj"), &extra);
+    project::prune_stale_objects(&dirs); // chun-icx
+    let lib_args = project::lib_args(&dirs);
     let exe = std::env::current_exe()
         .unwrap_or_else(|e| fail(&format!("cannot locate the chun binary: {e}"), None));
 
@@ -114,7 +116,26 @@ pub fn main(args: &[String]) -> i32 {
         .args(&lib_args)
         .arg("--")
         .args(&files);
-    let _ = prep.stdout(Stdio::null()).stderr(Stdio::null()).status();
+    // chun-icx: bounded by the same timeout. Failures here are re-reported
+    // by each worker, which compiles (and fails) the same imports itself.
+    if let Ok(mut child) = prep.stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        let t0 = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) if t0.elapsed() > opts.timeout => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    eprintln!(
+                        "warning: compiling test imports timed out after {}s; files will report their own errors",
+                        opts.timeout.as_secs()
+                    );
+                    break;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    }
 
     let results = run_parallel(&exe, &lib_args, &files, &p.root, &work, &opts);
     let elapsed = started.elapsed().as_millis() as u64;
@@ -299,7 +320,8 @@ fn run_one(
     res.ms = t0.elapsed().as_millis() as u64;
     res.stdout = fs::read_to_string(&out_path).unwrap_or_default();
     res.stderr = fs::read_to_string(&err_path).unwrap_or_default();
-    res.cases = parse_report(&fs::read_to_string(&report).unwrap_or_default());
+    let (cases, finished) = parse_report(&fs::read_to_string(&report).unwrap_or_default());
+    res.cases = cases;
     res.exit_code = status.and_then(|s| s.code());
     let any_failed = res.cases.iter().any(|c| !c.pass);
     res.status = if timed_out {
@@ -315,6 +337,12 @@ fn run_one(
                 None => "test process was killed by a signal".into(),
             });
         }
+        Status::Error
+    } else if !finished {
+        // chun-icx
+        res.note = Some(
+            "test file exited (status 0) before reaching its end; did a test call (exit)?".into(),
+        );
         Status::Error
     } else if res.cases.is_empty() {
         res.note = Some("no tests ran: the file defines no (test ...) forms".into());
@@ -345,8 +373,12 @@ fn unescape(s: &str) -> String {
     out
 }
 
-fn parse_report(text: &str) -> Vec<Case> {
-    text.lines()
+/// Returns the cases and whether the file ran to its end (chun-icx).
+fn parse_report(text: &str) -> (Vec<Case>, bool) {
+    let finished = text.lines().any(|l| l == "done\t\t0\t");
+    let cases = text
+        .lines()
+        .filter(|l| !l.starts_with("done\t"))
         .filter_map(|l| {
             let f: Vec<&str> = l.splitn(4, '\t').collect();
             if f.len() != 4 {
@@ -359,7 +391,8 @@ fn parse_report(text: &str) -> Vec<Case> {
                 message: unescape(f[3]),
             })
         })
-        .collect()
+        .collect();
+    (cases, finished)
 }
 
 fn indent(text: &str, by: &str) -> String {
