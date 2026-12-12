@@ -1,5 +1,5 @@
 // chun-q6d
-//! `chun add <pkg>[@range]...` and `chun install`.
+//! `chun add <pkg>[@range]...`, `chun install`, `chun remove`, `chun update`.
 //!
 //! Order of effects: resolve, install, then write chun.lock and chun.toml.
 //! If anything fails, the manifest and lockfile are left untouched.
@@ -150,6 +150,131 @@ pub fn install_cmd(args: &[String]) -> i32 {
     let index = AkkuIndex::fetch(&cache_dir(), &p.registry).unwrap_or_else(|e| fail(&e, None));
     let releases = resolve(&roots, &pins, &index).unwrap_or_else(|e| fail(&e, None));
     finish(&p, &index, &releases);
+    0
+}
+
+// chun-5s2
+/// `chun remove <pkg>...`: drops dependencies from chun.toml, and from
+/// chun.lock and the tree whatever only they needed. Offline when chun.lock
+/// already covers the remaining dependencies (it normally does).
+pub fn remove(args: &[String]) -> i32 {
+    if args.is_empty() || args.iter().any(|a| a.starts_with('-')) {
+        fail("usage: chun remove <package> ...", None);
+    }
+    let p = project();
+    for a in args {
+        if !p.deps.contains_key(a) {
+            let have: Vec<&str> = p.deps.keys().map(String::as_str).collect();
+            fail(
+                &format!("`{a}` is not a dependency in {MANIFEST}"),
+                Some(&if have.is_empty() {
+                    "the project has no dependencies".to_string()
+                } else {
+                    format!("dependencies: {}", have.join(", "))
+                }),
+            );
+        }
+    }
+    let mut roots = manifest_ranges(&p);
+    for a in args {
+        roots.remove(a);
+    }
+    let lock = Lock::read(&p.root).unwrap_or_else(|e| fail(&e, None));
+    if roots.is_empty() {
+        install::remove_all(&p.state_dir());
+        let _ = std::fs::remove_file(p.root.join(LOCKFILE));
+    } else if let Some(l) = lock.as_ref().filter(|l| satisfies(l, &roots)) {
+        let pruned = prune_lock(l, &roots);
+        install::install(&p.state_dir(), &cache_dir(), &pruned.packages)
+            .unwrap_or_else(|e| fail(&e, None));
+        write(&p.root.join(LOCKFILE), &pruned.render());
+    } else {
+        // No usable lock: resolve what remains (needs the index).
+        let pins = lock.as_ref().map(Lock::pins).unwrap_or_default();
+        let index = AkkuIndex::fetch(&cache_dir(), &p.registry).unwrap_or_else(|e| fail(&e, None));
+        let releases = resolve(&roots, &pins, &index).unwrap_or_else(|e| fail(&e, None));
+        finish(&p, &index, &releases);
+    }
+    let text = std::fs::read_to_string(p.root.join(MANIFEST)).unwrap();
+    let mut doc: DocumentMut = text.parse().unwrap();
+    if let Some(t) = doc
+        .get_mut("dependencies")
+        .and_then(|t| t.as_table_like_mut())
+    {
+        for a in args {
+            t.remove(a);
+        }
+    }
+    write(&p.root.join(MANIFEST), &doc.to_string());
+    for a in args {
+        println!("removed {a}");
+    }
+    0
+}
+
+// chun-5s2
+/// `chun update [pkg...]`: re-resolves against a fresh index, moving the named
+/// packages (or all) to the newest versions chun.toml's ranges allow. Other
+/// packages keep their locked versions when they still fit. chun.toml is not
+/// changed; to go beyond a range, edit it or `chun add pkg@range`.
+pub fn update(args: &[String]) -> i32 {
+    if args.iter().any(|a| a.starts_with('-')) {
+        fail("usage: chun update [package ...]", None);
+    }
+    let p = project();
+    let roots = manifest_ranges(&p);
+    if roots.is_empty() {
+        println!("no dependencies");
+        return 0;
+    }
+    let lock = Lock::read(&p.root).unwrap_or_else(|e| fail(&e, None));
+    let old = lock.as_ref().map(Lock::pins).unwrap_or_default();
+    for a in args {
+        if !roots.contains_key(a) && !old.contains_key(a) {
+            fail(
+                &format!("`{a}` is neither a dependency in {MANIFEST} nor in {LOCKFILE}"),
+                None,
+            );
+        }
+    }
+    let mut pins = old.clone();
+    if args.is_empty() {
+        pins.clear();
+    } else {
+        for a in args {
+            pins.remove(a);
+        }
+    }
+    let index = AkkuIndex::fetch(&cache_dir(), &p.registry).unwrap_or_else(|e| fail(&e, None));
+    let releases = resolve(&roots, &pins, &index).unwrap_or_else(|e| fail(&e, None));
+    finish(&p, &index, &releases);
+    let new: BTreeMap<&str, String> = releases
+        .iter()
+        .map(|r| (r.name.as_str(), r.version.to_string()))
+        .collect();
+    let mut changed = 0;
+    for (n, v) in &new {
+        match old.get(*n) {
+            Some(o) if o != v => {
+                println!("updated {n} {o} -> {v}");
+                changed += 1;
+            }
+            None => {
+                println!("added {n} {v}");
+                changed += 1;
+            }
+            _ => {}
+        }
+    }
+    for (n, o) in &old {
+        if !new.contains_key(n.as_str()) {
+            println!("removed {n} {o}");
+            changed += 1;
+        }
+    }
+    if changed == 0 {
+        println!("everything is up to date");
+    }
     0
 }
 

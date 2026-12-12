@@ -1059,3 +1059,76 @@ fn registry_settings_in_chun_toml_with_env_override() {
         stderr(&o)
     );
 }
+
+// chun-5s2
+#[test]
+fn remove_and_update() {
+    let s = Sandbox::new("rmupd");
+    let idx = registry(&s, &[simple("a", "1.0.0", &[]), simple("c", "1.0.0", &[])]);
+    ok(&s.chun(".", &["init", "demo"]));
+    ok(&add(&s, "demo", &idx, &["a", "c"]));
+
+    // A newer `a` (now depending on `b`) appears in the index.
+    let idx = registry(
+        &s,
+        &[
+            simple("a", "1.0.0", &[]),
+            simple("a", "1.1.0", &[("b", "^1.0.0")]),
+            simple("b", "1.0.0", &[]),
+            simple("c", "1.0.0", &[]),
+            simple("c", "2.0.0", &[]),
+        ],
+    );
+    let manifest = read(&s, "demo/chun.toml");
+    let env = [
+        ("CHUN_AKKU_INDEX", idx.as_str()),
+        ("CHUN_AKKU_KEY", &fixture_key("trusted")),
+    ];
+    let out = ok(&s.cmd_env(chun(), "demo", &["update", "a"], &env));
+    assert!(
+        out.contains("updated a 1.0.0 -> 1.1.0") && out.contains("added b 1.0.0"),
+        "{out}"
+    );
+    assert!(!out.contains("c "), "only `a` was asked for: {out}");
+    // c 2.0.0 is outside ^1.0.0: update stays within ranges; manifest untouched.
+    let out = ok(&s.cmd_env(chun(), "demo", &["update"], &env));
+    assert!(out.contains("everything is up to date"), "{out}");
+    assert_eq!(read(&s, "demo/chun.toml"), manifest);
+    let lock = read(&s, "demo/chun.lock");
+    assert!(
+        lock.contains("version = \"1.1.0\"") && lock.contains("name = \"b\""),
+        "{lock}"
+    );
+
+    // remove: offline (index unreachable), drops `a` and what only it needed.
+    let o = s.cmd_env(chun(), "demo", &["remove", "zz"], &[]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("`zz` is not a dependency")
+            && stderr(&o).contains("dependencies: a, c"),
+        "{}",
+        stderr(&o)
+    );
+    let out = ok(&s.cmd_env(
+        chun(),
+        "demo",
+        &["remove", "a"],
+        &[("CHUN_AKKU_INDEX", "/nonexistent")],
+    ));
+    assert!(out.contains("removed a"), "{out}");
+    let lock = read(&s, "demo/chun.lock");
+    assert!(
+        !lock.contains("name = \"a\"")
+            && !lock.contains("name = \"b\"")
+            && lock.contains("name = \"c\""),
+        "{lock}"
+    );
+    assert!(!read(&s, "demo/chun.toml").contains("a = "));
+    assert!(
+        !s.path("demo/.chun/deps/lib/a.sls").exists()
+            && s.path("demo/.chun/deps/lib/c.sls").exists()
+    );
+    // Removing the last dependency removes chun.lock and the tree.
+    ok(&s.cmd_env(chun(), "demo", &["remove", "c"], &[]));
+    assert!(!s.path("demo/chun.lock").exists() && !s.path("demo/.chun/deps").exists());
+}

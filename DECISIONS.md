@@ -285,9 +285,20 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
   curl/tar/xz/openssl on the machine. Cost: release binary 4.3 MB → 7.4 MB.
 - Index signatures: verified since chun-6gw (owner decision, 2026-12-12); see D13.
 - R7RS packages: converted at install time since chun-ul5; see D14.
-- **[open]** No `chun remove`/`chun update` yet. After deleting a dependency
-  from chun.toml, `chun install` drops it (and anything only it needed) from
-  chun.lock and the tree, offline. Adding or changing a range re-resolves.
+- `chun remove pkg...` (owner decision, 2026-12-12):
+  - Drops the dependency from chun.toml, chun.lock and the tree, along with
+    anything only it needed.
+  - Works offline whenever chun.lock covers the rest.
+  - Naming a package that is not a dependency is an error.
+  - Deleting a line from chun.toml and running `chun install` gives the same
+    result.
+- `chun update [pkg...]`:
+  - Fetches the index and moves the named packages (all, if none are named)
+    to the newest versions their chun.toml ranges allow. Other packages keep
+    their locked versions if those still fit.
+  - Prints each change (`updated a 1.0.0 -> 1.1.0`).
+  - chun.toml is never changed. To move past a range, use `chun add
+    pkg@range`. (This is Bun's `update` without `--latest`.)
 - **Index location** (owner decision, 2026-12-12; Bun layers bunfig.toml,
   a user file and env vars). chun uses two of those layers:
   - In chun.toml: `[registry] index = "<url or path>"` and

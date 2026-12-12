@@ -25,7 +25,10 @@ Commands:
                         [--petite] [--optimize-level 0-3]
   add <pkg>[@range]...  Add packages from the Akku index (writes chun.lock)
   install               Install dependencies (from chun.lock when it is current)
-  test [FILTER...]      Run *.test.ss files in parallel [--json] [-j N] [--timeout S] [-v]
+  remove <pkg>...       Remove dependencies (and what only they needed)
+  update [pkg...]       Move dependencies to the newest versions their ranges allow
+  test [FILTER...]      Run *.test.ss files in parallel [--json] [-j N] [--timeout S]
+                        [--test-timeout MS] [--only] [-v]
 
 Options:
   -h, --help            Show this help
@@ -56,6 +59,8 @@ fn main() {
         "test" => test::main(rest),
         "add" => add::add(rest),
         "install" => add::install_cmd(rest),
+        "remove" => add::remove(rest), // chun-5s2
+        "update" => add::update(rest),
         // Hidden: raw driver access, used by chun itself for child processes.
         "__driver" => chez::run_driver(rest),
         "-h" | "--help" | "help" => {
