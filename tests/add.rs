@@ -34,6 +34,67 @@ fn xz(t: Vec<u8>) -> Vec<u8> {
     out
 }
 
+// chun-6gw: fixture indexes are signed like Akku's, with a test key that
+// tests trust through CHUN_AKKU_KEY.
+fn fixture_key(which: &str) -> String {
+    format!(
+        "{}/tests/fixtures/test-{which}.pub.gpg",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}
+
+fn sign(data: &[u8], which: &str) -> Vec<u8> {
+    use pgp::composed::{Deserializable, SignedSecretKey, StandaloneSignature};
+    use pgp::crypto::hash::HashAlgorithm;
+    use pgp::packet::{SignatureConfig, SignatureType, Subpacket, SubpacketData};
+    use pgp::ser::Serialize;
+    use pgp::types::{KeyDetails, Password};
+    let path = format!(
+        "{}/tests/fixtures/test-{which}.sec.gpg",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let key = SignedSecretKey::from_bytes(&std::fs::read(path).unwrap()[..]).unwrap();
+    let mut cfg = SignatureConfig::v4(
+        SignatureType::Binary,
+        key.primary_key.algorithm(),
+        HashAlgorithm::Sha256,
+    );
+    cfg.hashed_subpackets = vec![
+        Subpacket::regular(SubpacketData::SignatureCreationTime(
+            chrono::SubsecRound::trunc_subsecs(chrono::Utc::now(), 0),
+        ))
+        .unwrap(),
+        Subpacket::regular(SubpacketData::IssuerFingerprint(
+            key.primary_key.fingerprint(),
+        ))
+        .unwrap(),
+    ];
+    let sig = cfg
+        .sign(&key.primary_key, &Password::empty(), data)
+        .unwrap();
+    StandaloneSignature::new(sig).to_bytes().unwrap()
+}
+
+/// Writes the detached signature where chun looks for it.
+fn write_sig(index_path: &Path, which: &str) {
+    use sha1::{Digest, Sha1};
+    let data = std::fs::read(index_path).unwrap();
+    let h: String = Sha1::digest(&data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let dir = index_path.parent().unwrap().join("by-sha1").join(&h[..2]);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{h}.sig")), sign(&data, which)).unwrap();
+}
+
+fn akku_env(index: &str) -> [(&'static str, String); 2] {
+    [
+        ("CHUN_AKKU_INDEX", index.to_string()),
+        ("CHUN_AKKU_KEY", fixture_key("trusted")),
+    ]
+}
+
 fn hex(b: &[u8]) -> String {
     Sha256::digest(b)
         .iter()
@@ -100,6 +161,7 @@ fn registry(s: &Sandbox, pkgs: &[Pkg]) -> String {
     }
     let path = dir.join("Akku-index.scm");
     std::fs::write(&path, idx).unwrap();
+    write_sig(&path, "trusted");
     path.display().to_string()
 }
 
@@ -162,7 +224,9 @@ fn fixture(s: &Sandbox) -> String {
 fn add(s: &Sandbox, cwd: &str, index: &str, args: &[&str]) -> std::process::Output {
     let mut a = vec!["add"];
     a.extend_from_slice(args);
-    s.cmd_env(chun(), cwd, &a, &[("CHUN_AKKU_INDEX", index)])
+    let env = akku_env(index);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    s.cmd_env(chun(), cwd, &a, &env)
 }
 
 fn read(s: &Sandbox, rel: &str) -> String {
@@ -290,6 +354,7 @@ fn install_uses_lock_without_index_and_keeps_pins() {
         1,
     );
     std::fs::write(&idx, pkgs_idx).unwrap();
+    write_sig(Path::new(&idx), "trusted");
     ok(&add(&s, "demo", &idx, &["delta"]));
     assert!(read(&s, "demo/chun.lock").contains("name = \"alpha\"\nversion = \"1.1.0\""));
 }
@@ -561,6 +626,7 @@ fn malformed_dependency_drops_the_release() {
         .unwrap()
         .replace("(\"x\" \"^1.0.0\")", "(\"x\" (weird form))");
     std::fs::write(&idx, text).unwrap();
+    write_sig(Path::new(&idx), "trusted");
     ok(&s.chun(".", &["init", "demo"]));
     let o = add(&s, "demo", &idx, &["m"]);
     assert_eq!(
@@ -568,4 +634,83 @@ fn malformed_dependency_drops_the_release() {
         Some(1),
         "release with unreadable depends was installed"
     );
+}
+
+// chun-6gw
+#[test]
+fn index_signature_is_required_and_checked() {
+    let s = Sandbox::new("sig");
+    let idx = registry(&s, &[simple("a", "1.0.0", &[])]);
+    ok(&s.chun(".", &["init", "demo"]));
+    let run = |env: &[(&str, &str)]| s.cmd_env(chun(), "demo", &["add", "a"], env);
+    let trusted = fixture_key("trusted");
+    let untrusted = fixture_key("untrusted");
+
+    // Signed by a key we do not trust.
+    write_sig(Path::new(&idx), "untrusted");
+    let o = run(&[("CHUN_AKKU_INDEX", &idx), ("CHUN_AKKU_KEY", &trusted)]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("failed signature verification"),
+        "{}",
+        stderr(&o)
+    );
+    // ...which passes when that key is the trusted one.
+    ok(&run(&[
+        ("CHUN_AKKU_INDEX", &idx),
+        ("CHUN_AKKU_KEY", &untrusted),
+    ]));
+
+    // Tampered after signing: the old signature is placed at the new hash.
+    write_sig(Path::new(&idx), "trusted");
+    let orig = std::fs::read(&idx).unwrap();
+    let sig_of = |data: &[u8]| {
+        use sha1::{Digest, Sha1};
+        let h: String = Sha1::digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        s.path(&format!("registry/by-sha1/{}/{h}.sig", &h[..2]))
+    };
+    let good_sig = std::fs::read(sig_of(&orig)).unwrap();
+    let mut tampered = orig.clone();
+    tampered.extend_from_slice(b"\n(package (name \"evil\") (versions))\n");
+    std::fs::write(&idx, &tampered).unwrap();
+    std::fs::create_dir_all(sig_of(&tampered).parent().unwrap()).unwrap();
+    std::fs::write(sig_of(&tampered), &good_sig).unwrap();
+    let o = run(&[("CHUN_AKKU_INDEX", &idx), ("CHUN_AKKU_KEY", &trusted)]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("no valid signature from a trusted key"),
+        "{}",
+        stderr(&o)
+    );
+
+    // No signature published at all.
+    std::fs::remove_file(sig_of(&tampered)).unwrap();
+    let o = run(&[("CHUN_AKKU_INDEX", &idx), ("CHUN_AKKU_KEY", &trusted)]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("cannot get the signature"),
+        "{}",
+        stderr(&o)
+    );
+
+    // Default trust (Akku's real key) rejects a fixture signed by the test key.
+    std::fs::write(&idx, &orig).unwrap();
+    let o = run(&[("CHUN_AKKU_INDEX", &idx)]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("8C52254751D42D9FE0529C296DDF761DFE42A1C3"),
+        "{}",
+        stderr(&o)
+    );
+
+    // A key file that cannot be read is an error, not "no key".
+    let o = run(&[
+        ("CHUN_AKKU_INDEX", &idx),
+        ("CHUN_AKKU_KEY", "/nonexistent.gpg"),
+    ]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("CHUN_AKKU_KEY"), "{}", stderr(&o));
 }

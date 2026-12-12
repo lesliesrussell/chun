@@ -274,10 +274,7 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
   roots, so it works in images with no CA bundle; verified in the clean
   container), `sha2`, `flate2`, `tar`, `lzma-rs`. All pure Rust, so no
   curl/tar/xz/openssl on the machine. Cost: release binary 4.3 MB → 7.4 MB.
-- **[open — needs owner]** Akku signs its index (GPG, `Akku-index.scm.sig`);
-  chun does **not** verify that signature yet. Integrity currently rests on
-  HTTPS for the index plus sha256 for archives. Snow-fort archive URLs are
-  plain `http://`, protected only by the sha256 from the HTTPS index.
+- Index signatures: verified since chun-6gw (owner decision, 2026-12-12); see D13.
 - **[open]** R7RS-only packages (most snow-fort entries) are rejected with a
   clear message. Supporting them means doing what `akku-r7rs` does
   (`define-library` → R6RS wrappers).
@@ -347,3 +344,38 @@ with a regression test:
   CDLA-Permissive-2.0), so a release must ship their notices. Recommended:
   generate `THIRD-PARTY-LICENSES` with `cargo about` in the release recipe. Not
   done yet, because no chun binary is published.
+
+## D13. Akku index signature verification [decided]
+
+- Mirrors Akku's own `update-index`: after downloading `Akku-index.scm`,
+  fetch the detached signature at `<same dir>/by-sha1/<xx>/<sha1>.sig` (by
+  hash, so an index update between the two downloads cannot cause a
+  mismatch). Accept when **any** signature in the file is a good
+  binary-document signature from a trusted key: its primary key, or a subkey
+  whose binding verifies (`SignedPublicKey::verify`, so a forged subkey cannot
+  be attached).
+- Trusted key: `third_party/akku/akku-archive-2026.gpg`, copied from Akku 1.2.0's
+  `keys.d` and pinned in chun (primary `8C52254751D42D9FE0529C296DDF761DFE42A1C3`,
+  signing subkey `E5CB3DB1409E98F7619AE595392BBB674C2A7252`; a unit test checks
+  the fingerprint). The live index carries two signatures: one by the 2026
+  subkey, which verifies, and one by an older key `4A3D6149…DB68` that chun
+  does not have.
+- **No opt-out.** An index that is unsigned, badly signed or signed by an
+  unknown key is refused with the signer and trusted fingerprints in the
+  message. `CHUN_AKKU_KEY=<file>` *replaces* the trusted key, for mirrors that
+  sign with their own key (and for the test suite). It cannot disable
+  verification.
+- The index is cached only after it verifies. Package archives keep sha256
+  checks against the (now authenticated) index, so snow-fort's `http://`
+  archive URLs are covered as well.
+- Library: `pgp` (rPGP 0.16, pure Rust) plus `sha1` for the by-sha1 path.
+  Rejected: shelling out to `gpgv` (not present in a clean container) and
+  `sequoia-openpgp` (defaults to a C crypto backend). Cost: release binary
+  7.4 → 9.7 MB.
+- Tests sign fixture indexes with throwaway Ed25519 keys in `tests/fixtures`
+  (marked TEST ONLY). The real RSA path is exercised by `just test-network`
+  against the live archive. Covered: untrusted signer, tampered index (with
+  the genuine signature moved to the new hash), missing signature, default
+  key rejecting a foreign signature, unreadable key file.
+- **[open]** No key-expiry or revocation checking (the pinned key expires
+  2037-10-01). When Akku rotates keys, chun needs a release with the new key.

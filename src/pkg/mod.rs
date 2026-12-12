@@ -7,6 +7,7 @@ pub mod install;
 pub mod lock;
 pub mod resolve;
 pub mod semver;
+pub mod sig;
 
 use semver::{Range, Version};
 

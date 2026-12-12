@@ -18,6 +18,8 @@ sha2 = "0.10"     # verify package archives against the index's sha256
 flate2 = "1"      # .tgz (snow-fort), pure-Rust miniz backend
 tar = "0.4"       # archive extraction with path-escape protection
 lzma-rs = "0.3"   # .tar.xz (archive.akkuscm.org repacks)
+pgp = "0.16"
+sha1 = "0.10"
 
 [profile.release]
 lto = true
@@ -27,3 +29,6 @@ strip = true
 [dev-dependencies]
 # chun-hcy: tests only. Validates `chun test --json` with a real JSON parser.
 serde_json = "1"
+# chun-6gw: tests only. rPGP's signing API takes chrono timestamps; used to
+# sign fixture indexes with a test key.
+chrono = "0.4"

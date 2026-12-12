@@ -17,6 +17,8 @@ pub struct AkkuIndex {
     source: String,
     snapshot: String,
     by_name: BTreeMap<String, Vec<Release>>,
+    /// Fingerprint of the key that signed this index (chun-6gw).
+    pub signer: String,
 }
 
 /// Index location: $CHUN_AKKU_INDEX (URL or path) or the public Akku archive.
@@ -28,12 +30,15 @@ pub fn index_source() -> String {
 }
 
 impl AkkuIndex {
-    /// Downloads the index into the cache (content-addressed) and loads it.
+    /// Downloads the index, verifies its OpenPGP signature (chun-6gw), caches
+    /// it (content-addressed) and loads it. An unsigned or badly signed index
+    /// is never used.
     pub fn fetch(cache: &Path) -> Result<AkkuIndex, String> {
         let source = index_source();
         let bytes = fetch(&source).map_err(|e| {
             format!("{e}\n  hint: check your network connection, or point CHUN_AKKU_INDEX at a copy of the index")
         })?;
+        let signer = verify_index(&source, &bytes)?;
         let sha = sha256_hex(&bytes);
         let dir = cache.join("akku");
         std::fs::create_dir_all(&dir)
@@ -43,7 +48,9 @@ impl AkkuIndex {
             std::fs::write(&path, &bytes)
                 .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         }
-        Self::load(&path, source, format!("sha256:{sha}"))
+        let mut idx = Self::load(&path, source, format!("sha256:{sha}"))?;
+        idx.signer = signer;
+        Ok(idx)
     }
 
     fn load(path: &Path, source: String, snapshot: String) -> Result<AkkuIndex, String> {
@@ -108,8 +115,51 @@ impl AkkuIndex {
             source,
             snapshot,
             by_name,
+            signer: String::new(),
         })
     }
+}
+
+/// chun-6gw: where Akku publishes the detached signature of an index: next
+/// to it, under by-sha1/<first two hex digits>/<sha1>.sig (fetching by hash
+/// avoids racing an index update between the two downloads).
+pub fn signature_location(source: &str, index: &[u8]) -> String {
+    use sha1::{Digest, Sha1};
+    let h: String = Sha1::digest(index)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let base = source.rsplit_once('/').map_or(".", |(b, _)| b);
+    format!("{base}/by-sha1/{}/{h}.sig", &h[..2])
+}
+
+/// Trusted keys: the pinned Akku archive key, or the key file named by
+/// $CHUN_AKKU_KEY (for a mirror that signs with its own key). There is no way
+/// to skip verification.
+fn trusted_keys() -> Result<(Vec<u8>, String), String> {
+    match std::env::var("CHUN_AKKU_KEY")
+        .ok()
+        .filter(|s| !s.is_empty())
+    {
+        Some(p) => std::fs::read(&p)
+            .map(|k| (k, format!("the key in CHUN_AKKU_KEY ({p})")))
+            .map_err(|e| format!("CHUN_AKKU_KEY={p}: cannot read key file: {e}")),
+        None => Ok((
+            super::sig::AKKU_ARCHIVE_KEY.to_vec(),
+            format!("Akku's archive key {}", super::sig::AKKU_ARCHIVE_FPR),
+        )),
+    }
+}
+
+fn verify_index(source: &str, bytes: &[u8]) -> Result<String, String> {
+    let sig_loc = signature_location(source, bytes);
+    let sig = fetch(&sig_loc).map_err(|e| {
+        format!("cannot get the signature for the Akku index: {e}\n  hint: chun only uses signed indexes; a mirror must publish by-sha1/<xx>/<sha1>.sig too")
+    })?;
+    let (keys, desc) = trusted_keys()?;
+    super::sig::verify(bytes, &sig, &keys).map_err(|e| {
+        format!("the Akku index from {source} failed signature verification against {desc}: {e}\n  hint: refusing to use it; the download may be tampered with or the mirror misconfigured")
+    })
 }
 
 impl Registry for AkkuIndex {

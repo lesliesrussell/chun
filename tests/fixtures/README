@@ -1,0 +1,2 @@
+These keys exist only to sign fixture indexes in tests/add.rs. They are not
+secret and must never be trusted for anything else. (chun-6gw)
