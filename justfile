@@ -80,22 +80,24 @@ spike-test-linux:
     spike/test-linux.sh
 
 # chun-il6, chun-7ml
-# Build the Linux builder image (Alpine/musl, pinned Chez 10.4.1 + Rust)
+# Build the Linux builder image (Alpine/musl, pinned Chez 10.4.1 + Rust); arch=amd64|arm64, default native
 [group('verify')]
-builder-image:
-    podman build -t chun-musl-builder:latest -f ci/musl-builder.Containerfile ci
+builder-image arch='':
+    # chun-ktf.2
+    podman build {{ if arch == '' { '' } else { '--platform linux/' + arch } }} -t chun-musl-builder:latest{{ if arch == '' { '' } else { '-' + arch } }} -f ci/musl-builder.Containerfile ci
 
 # chun-7ml
-# Run chun's own test suite on Linux, in the musl builder image
+# Run chun's own test suite on Linux, in the musl builder image; arch=amd64|arm64, default native
 [group('verify')]
-test-linux:
-    podman volume create chun-cargo-target-musl >/dev/null 2>&1 || true
-    podman run --rm -v "{{ justfile_directory() }}":/src:ro -v chun-cargo-target-musl:/target chun-musl-builder:latest bash -euo pipefail -c 'cd /src && CARGO_TARGET_DIR=/target cargo test -q'
+test-linux arch='':
+    # chun-ktf.2
+    podman volume create chun-cargo-target-musl{{ if arch == '' { '' } else { '-' + arch } }} >/dev/null 2>&1 || true
+    podman run {{ if arch == '' { '' } else { '--platform linux/' + arch } }} --rm -v "{{ justfile_directory() }}":/src:ro -v chun-cargo-target-musl{{ if arch == '' { '' } else { '-' + arch } }}:/target chun-musl-builder:latest{{ if arch == '' { '' } else { '-' + arch } }} bash -euo pipefail -c 'uname -m && cd /src && CARGO_TARGET_DIR=/target cargo test -q'
 
 # The brief's done-check, static binaries: clean glibc and musl distros, then run the output in scratch
 [group('verify')]
-e2e-linux:
-    ci/e2e-linux.sh
+e2e-linux arch='':
+    CHUN_ARCH={{ arch }} ci/e2e-linux.sh # chun-ktf.2
 
 # chun-si4
 # Remove build artifacts (keeps .beads, .omc and local state)

@@ -12,7 +12,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ENGINE=${ENGINE:-podman}
-BUILDER=${CHUN_BUILDER_IMAGE:-chun-musl-builder:latest}
+# chun-ktf.2
+# CHUN_ARCH=amd64|arm64 runs everything as that Linux architecture (under
+# Rosetta or QEMU on a host of the other architecture). Empty: native.
+ARCH=${CHUN_ARCH:-}
+PLAT=(); SUF=""
+if [ -n "$ARCH" ]; then PLAT=(--platform "linux/$ARCH"); SUF="-$ARCH"; fi
+BUILDER=${CHUN_BUILDER_IMAGE:-chun-musl-builder:latest$SUF}
 STEPS=${CHUN_E2E_STEPS:-"run test build"}
 out=$(mktemp -d); trap '/bin/rm -rf "$out"' EXIT
 
@@ -21,25 +27,26 @@ out=$(mktemp -d); trap '/bin/rm -rf "$out"' EXIT
 static_check='is_static() { test -s "$1" || { echo "$1 is missing"; exit 1; }; if readelf -lW "$1" | grep -q "INTERP" || readelf -dW "$1" | grep -q "(NEEDED)"; then echo "$1 is not static"; readelf -dW "$1" | grep NEEDED || true; exit 1; fi; echo "$1: static"; }'
 
 echo "==> building chun in $BUILDER"
-$ENGINE volume create chun-cargo-target-musl >/dev/null 2>&1 || true
-$ENGINE run --rm -v "$PWD":/src:ro -v chun-cargo-target-musl:/target -v "$out":/out "$BUILDER" bash -euo pipefail -c "
+$ENGINE volume create chun-cargo-target-musl$SUF >/dev/null 2>&1 || true
+$ENGINE run ${PLAT[@]+"${PLAT[@]}"} --rm -v "$PWD":/src:ro -v chun-cargo-target-musl$SUF:/target -v "$out":/out "$BUILDER" bash -euo pipefail -c "
   $static_check
+  echo \"builder architecture: \$(uname -m)\"
   cd /src
   CARGO_TARGET_DIR=/target cargo build --release -q
   cp /target/release/chun /out/chun
   is_static /out/chun"
 
 cc_image() { # name, base image, install command
-    printf 'FROM %s\nRUN %s\n' "$2" "$3" | $ENGINE build -q -t "$1" - >/dev/null
+    printf 'FROM %s\nRUN %s\n' "$2" "$3" | $ENGINE build ${PLAT[@]+"${PLAT[@]}"} -q -t "$1" - >/dev/null
 }
-cc_image chun-e2e-cc:latest docker.io/library/debian:trixie-slim \
+cc_image chun-e2e-cc:latest$SUF docker.io/library/debian:trixie-slim \
     'apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev binutils >/dev/null && rm -rf /var/lib/apt/lists/*'
-cc_image chun-e2e-cc-alpine:latest docker.io/library/alpine:3.22 \
+cc_image chun-e2e-cc-alpine:latest$SUF docker.io/library/alpine:3.22 \
     'apk add --no-cache bash gcc musl-dev binutils >/dev/null'
 
 for img in chun-e2e-cc chun-e2e-cc-alpine; do
     echo "==> init/run/test/build in clean $img"
-    $ENGINE run --rm -v "$out":/out -e STEPS="$STEPS" "$img:latest" bash -euo pipefail -c "
+    $ENGINE run ${PLAT[@]+"${PLAT[@]}"} --rm -v "$out":/out -e STEPS="$STEPS" "$img:latest$SUF" bash -euo pipefail -c "
       $static_check
       install -m755 /out/chun /usr/local/bin/chun
       if command -v scheme || command -v chez || command -v cargo; then echo 'image not clean'; exit 1; fi
@@ -55,16 +62,16 @@ done
 
 echo "==> run the executables where there is nothing else"
 printf 'FROM scratch\nCOPY demo-chun-e2e-cc demo-chun-e2e-cc-alpine chun /\n' > "$out/Containerfile"
-$ENGINE build -q -t chun-e2e-scratch:latest "$out" >/dev/null
+$ENGINE build ${PLAT[@]+"${PLAT[@]}"} -q -t chun-e2e-scratch:latest$SUF "$out" >/dev/null
 for d in demo-chun-e2e-cc demo-chun-e2e-cc-alpine; do
-    got=$($ENGINE run --rm chun-e2e-scratch:latest "/$d" Linux)
+    got=$($ENGINE run ${PLAT[@]+"${PLAT[@]}"} --rm chun-e2e-scratch:latest$SUF "/$d" Linux)
     echo "scratch: $d -> $got"
     [ "$got" = "Hello, Linux!" ]
 done
-$ENGINE run --rm chun-e2e-scratch:latest /chun --version
+$ENGINE run ${PLAT[@]+"${PLAT[@]}"} --rm chun-e2e-scratch:latest$SUF /chun --version
 for base in docker.io/library/alpine:3.22 docker.io/library/debian:trixie-slim; do
     for d in demo-chun-e2e-cc demo-chun-e2e-cc-alpine; do
-        got=$($ENGINE run --rm -v "$out/$d":/demo:ro "$base" /demo Linux)
+        got=$($ENGINE run ${PLAT[@]+"${PLAT[@]}"} --rm -v "$out/$d":/demo:ro "$base" /demo Linux)
         echo "$base: $d -> $got"
         [ "$got" = "Hello, Linux!" ]
     done

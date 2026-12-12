@@ -586,8 +586,20 @@ Owner decision (2026-12-12): "they should run in any distro".
   - Both outputs, and `chun --version`, run in an image built `FROM scratch`
     (no libc, no shell at all), in bare Alpine and in bare Debian.
   - `just test-linux` runs chun's whole test suite on Alpine.
-- **[open]** x86_64 Linux is not tested here (arm64 Mac host). The same
-  builder works there, but needs an x86_64 machine or CI.
+- **x86_64 Linux** (chun-ktf.2, 2026-12-12): tested under Rosetta in
+  podman.
+  - `just builder-image amd64`, `just test-linux amd64` and
+    `just e2e-linux amd64` run the same image, suite and done-check as
+    linux/amd64. Without an argument they use the native architecture, as
+    before.
+  - Results: the full suite passed (14 + 19 + 8 + 15 + 11, network tests
+    excluded). e2e passed: chun reports `Chez Scheme 10.4.1 ta6le`, its
+    outputs are static, and they ran in scratch, Alpine and Debian.
+  - No code changes were needed.
+  - The native arm64 e2e was not rerun after the script change. A dry run
+    (`ENGINE=echo`) shows identical commands, and the owner accepted that.
+- **Intel macOS is untested and unsupported** for now: no x86_64 Mac and no
+  Intel Chez build here.
 
 ## D16. Watch mode [decided]
 
