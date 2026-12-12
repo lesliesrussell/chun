@@ -92,20 +92,11 @@ compiler and could cross-compile. The brief's "done" criterion already assumes a
 C toolchain, so this was not decisive. Revisit if a no-C-toolchain build becomes
 a goal (Rust chun could still shell out to `zig cc` if present).
 
-## D4. Licensing of the bundled runtime [open — needs owner]
+## D4. Licensing of the bundled runtime [decided — see D12]
 
-chun embeds the Chez runtime (boot files, kernel) in `chun` itself and in every
-executable `chun build` produces. Facts gathered, **not legal advice**:
-- Chez Scheme: Apache License 2.0 (`LICENSE`, `NOTICE` in the install). Apache
-  2.0 allows redistribution in binary form, provided the license and the NOTICE
-  file go with it.
-- The Chez NOTICE lists bundled third-party code: zlib (zlib license), LZ4
-  (BSD-2), Unicode data files (Unicode license), Nanopass (MIT), and others.
-- Open question: does a `chun build` output need to carry the NOTICE text (for
-  example embedded and printable via a flag), or is a NOTICE beside it enough?
-  Who is responsible: chun or the app author?
-
-**Per the brief, no binaries are shipped or published until this is resolved.**
+Owner decision (2026-12-12): chun uses Chez Scheme's license (Apache-2.0), and
+`chun build` writes a NOTICE beside each executable telling the app author
+what the license requires. Details in D12.
 
 ## D5. How `chun run` executes Scheme [decided]
 
@@ -327,3 +318,29 @@ with a regression test:
     install without that dependency. The release is now skipped.
 12. The package-name rule is now enforced on every manifest load, not only by
     `chun init` (a name is also used as the default build output path).
+
+## D12. License and build NOTICE [decided]
+
+- chun is Apache-2.0 (`LICENSE`, identical to Chez's and to the canonical
+  apache.org text, checked by sha256). `NOTICE` reproduces Chez's NOTICE
+  verbatim, as Apache 2.0 §4(d) requires of a work that embeds Chez.
+- `third_party/chez-scheme/` holds verbatim license texts from the csv10.4.1
+  release: Chez `LICENSE`/`NOTICE`, LZ4 (BSD-2: binary redistributions must
+  reproduce its notice, which Chez's NOTICE only names), zlib, Nanopass (MIT),
+  and the Unicode License v3 (the boot files contain Unicode data; the tarball
+  ships no license file, so the text is from unicode.org).
+- `chun build` writes `<exe>.NOTICE` beside the executable: what is inside, a
+  plain-language list of obligations when redistributing (ship the licenses,
+  keep the Chez notice, reproduce BSD/MIT/Unicode notices, no endorsement, mark
+  modifications, no warranty), then every full license text. Shipping the
+  executable with this one file is enough. It is named after the executable,
+  not `NOTICE`, so it never overwrites a NOTICE of the user's own in that
+  directory. Components added later (e.g. statically linked musl) append
+  their license through `notice::Extra`.
+- Copyright line: "The chun authors". **[open]** Change it if you want a
+  named holder.
+- **[open]** Binary releases of **chun itself** also contain 101 Rust crates
+  (all permissive: MIT, Apache-2.0, ISC, BSD-3-Clause, Zlib, Unicode-3.0,
+  CDLA-Permissive-2.0), so a release must ship their notices. Recommended:
+  generate `THIRD-PARTY-LICENSES` with `cargo about` in the release recipe. Not
+  done yet, because no chun binary is published.

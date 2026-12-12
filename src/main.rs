@@ -5,6 +5,7 @@ mod add;
 mod build;
 mod chez;
 mod init;
+mod notice;
 mod pkg;
 mod project;
 mod run;

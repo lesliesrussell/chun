@@ -139,3 +139,26 @@ fn build_without_c_compiler_says_how_to_fix() {
         "{e}"
     );
 }
+
+// chun-vmg
+#[test]
+fn build_writes_license_notice_beside_executable() {
+    let s = built_demo("notice");
+    let n = std::fs::read_to_string(s.path("demo/build/demo.NOTICE")).expect("NOTICE written");
+    for needle in [
+        "NOTICE for `demo`",
+        "KEEP THIS FILE WITH THE EXECUTABLE",
+        "WHAT YOU MUST DO WHEN YOU GIVE THE EXECUTABLE TO ANYONE ELSE",
+        "Copyright 1984-2026 Cisco Systems, Inc.", // Chez NOTICE, verbatim
+        "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION", // Apache 2.0 text
+        "Copyright (c) 2011-2020, Yann Collet",    // LZ4
+        "Jean-loup Gailly and Mark Adler",         // zlib
+        "Dipanwita Sarkar",                        // Nanopass
+        "UNICODE LICENSE V3",
+    ] {
+        assert!(n.contains(needle), "NOTICE lacks {needle:?}");
+    }
+    // -o elsewhere: the NOTICE follows the executable, named after it.
+    ok(&s.chun("demo", &["build", "-o", "dist/tool"]));
+    assert!(s.path("demo/dist/tool.NOTICE").is_file());
+}

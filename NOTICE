@@ -1,0 +1,55 @@
+chun
+Copyright 2026 The chun authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The chun binary embeds the Chez Scheme 10.4.1 runtime and compiler, which
+carry their own notice, reproduced here as Apache 2.0 section 4(d) requires:
+
+----------------------------------------------------------------------------
+Chez Scheme Version 10.4.1
+Copyright 1984-2026 Cisco Systems, Inc.
+
+This product includes code developed by Cisco Systems, Inc.
+
+This product also includes separately copyrighted:
+
+* Unicode data files from the Unicode Consortium
+
+* Unicode data-file processing code developed by Abdulaziz Ghuloum and
+  R. Kent Dybvig
+
+* sorting code developed by Olin Shivers
+
+* example programs, an html formatting module, and documentation
+  support files developed by R. Kent Dybvig
+
+* test code and other code used for testing developed by
+  William D Clinger, by Dirk Lutzebaeck, and by Oscar Waddell and
+  R. Kent Dybvig.
+
+* code derived from C. David Boyer's command-line editor
+
+Builds of this product incorporate separately copyrighted code from:
+
+* the Nanopass Infrastructure, developed by Dipanwita Sarkar,
+  Andrew W. Keep, R. Kent Dybvig, and Oscar Waddell
+
+* the Zlib compression library, developed by Jean-loup Gailly and
+  Mark Adler
+
+* the LZ4 compression library, developed by Yann Collet and
+  contributors.
+----------------------------------------------------------------------------
+
+License texts for Chez Scheme and the components it bundles (LZ4, zlib,
+Nanopass, Unicode data) are in third_party/chez-scheme/.
+
+The chun binary also statically links Rust crates listed in Cargo.lock, all
+under permissive licenses (MIT, Apache-2.0, ISC, BSD-3-Clause, Zlib,
+Unicode-3.0, CDLA-Permissive-2.0). Binary releases of chun must ship those
+crates' license notices too (see DECISIONS.md D12).
+
+Executables produced by `chun build` contain the Chez Scheme runtime. chun
+writes a <name>.NOTICE file beside each one that explains what must be shipped
+with it.

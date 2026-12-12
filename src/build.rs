@@ -170,9 +170,21 @@ pub fn main(args: &[String]) -> i32 {
         eprint!("{}", String::from_utf8_lossy(&o.stderr));
         fail(&format!("linking with `{cc}` failed (output above)"), None);
     }
+    // chun-vmg: the license material that must travel with the executable.
+    let exe_name = out.file_name().unwrap().to_string_lossy().to_string();
+    let notice_path = out.with_file_name(format!("{exe_name}.NOTICE"));
+    write_if_changed(
+        &notice_path,
+        crate::notice::render(&exe_name, &[]).as_bytes(),
+    );
     let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
     let shown = out.strip_prefix(&cwd).unwrap_or(&out);
+    let shown_notice = notice_path.strip_prefix(&cwd).unwrap_or(&notice_path);
     println!("Built {} ({:.1} MB)", shown.display(), size as f64 / 1e6);
+    println!(
+        "  ship {} with it (license notices)",
+        shown_notice.display()
+    );
     0
 }
 
