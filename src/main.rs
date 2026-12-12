@@ -10,6 +10,7 @@ mod pkg;
 mod project;
 mod run;
 mod test;
+mod watch; // chun-4ud
 
 use std::process::exit;
 
@@ -21,6 +22,7 @@ Usage: chun <command> [args]
 Commands:
   init [dir]            Create a new project (in dir, or the current directory)
   run [file] [args...]  Run a program (default: the manifest's entry)
+                        [--watch] first: rerun when a source file changes
   build [-o PATH]       Build a self-contained executable (default: build/<name>)
                         [--petite] [--optimize-level 0-3]
   add <pkg>[@range]...  Add packages from the Akku index (writes chun.lock)
@@ -28,7 +30,7 @@ Commands:
   remove <pkg>...       Remove dependencies (and what only they needed)
   update [pkg...]       Move dependencies to the newest versions their ranges allow
   test [FILTER...]      Run *.test.ss files in parallel [--json] [-j N] [--timeout S]
-                        [--test-timeout MS] [--only] [-v]
+                        [--test-timeout MS] [--only] [--watch] [-v]
 
 Options:
   -h, --help            Show this help
@@ -54,6 +56,12 @@ fn main() {
     };
     let code = match cmd {
         "init" => init::main(rest),
+        // chun-4ud
+        "run" if rest.first().is_some_and(|a| a == "--watch") => watch::main("run", &rest[1..]),
+        "test" if rest.iter().any(|a| a == "--watch") => {
+            let rest: Vec<String> = rest.iter().filter(|a| *a != "--watch").cloned().collect();
+            watch::main("test", &rest)
+        }
         "run" => run::main(rest),
         "build" => build::main(rest),
         "test" => test::main(rest),

@@ -332,3 +332,56 @@ fn project_r7rs_concurrency_symlinks_and_bad_names() {
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("src/demo/empty.sld"), "{}", stderr(&o));
 }
+
+// chun-4ud
+#[test]
+fn run_watch_reruns_on_change() {
+    use std::io::Read;
+    let s = Sandbox::new("watch");
+    ok(&s.chun(".", &["init", "demo"]));
+    s.write(
+        "demo/src/demo/msg.sls",
+        "(library (demo msg) (export msg) (import (rnrs)) (define msg \"one\"))",
+    );
+    s.write(
+        "demo/src/main.ss",
+        "(import (rnrs) (demo msg))\n(display msg) (newline)\n",
+    );
+    let mut child = std::process::Command::new(chun())
+        .args(["run", "--watch"])
+        .current_dir(s.path("demo"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    s.write(
+        "demo/src/demo/msg.sls",
+        "(library (demo msg) (export msg) (import (rnrs)) (define msg \"two\"))",
+    );
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let (mut out, mut err) = (String::new(), String::new());
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut out)
+        .unwrap();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(out, "one\ntwo\n", "stderr: {err}");
+    assert!(
+        err.contains("src/demo/msg.sls changed; restarting"),
+        "{err}"
+    );
+    assert!(
+        err.contains("exited with code 0; waiting for changes"),
+        "{err}"
+    );
+}

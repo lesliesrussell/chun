@@ -588,3 +588,30 @@ Owner decision (2026-12-12): "they should run in any distro".
   - `just test-linux` runs chun's whole test suite on Alpine.
 - **[open]** x86_64 Linux is not tested here (arm64 Mac host). The same
   builder works there, but needs an x86_64 machine or CI.
+
+## D16. Watch mode [decided]
+
+Owner request, 2026-12-12 (chun-4ud).
+
+- `chun run --watch [file] [args]` and `chun test --watch [...]` start the
+  command as a child process and restart it when a watched file changes.
+- **Watched files:** Scheme sources (`.ss .sls .sld .scm .sch .sps .sc`),
+  `chun.toml` and `chun.lock`, under the project root. Hidden dirs (`.chun`,
+  `.git`) and `build`, `dist`, `target` and `node_modules` are skipped.
+  Outside a project, `run --watch file` watches the file's directory.
+- **Polling, not OS file events** (kqueue/FSEvents/inotify through the
+  `notify` crate). Every watched file is stat'ed every 300 ms, then chun
+  waits 100 ms for a burst of saves to settle.
+  - This needs no dependency and behaves the same on macOS, Linux and
+    mounted file systems.
+  - Measured: an idle watcher uses about 0.2% CPU.
+  - Above 20,000 files chun warns that changes may be noticed late.
+  - Revisit with `notify` if someone watches huge trees.
+- **Restart:** the child is killed (SIGKILL) and started again. chun prints
+  `[chun] <file> changed; restarting`, and `[chun] exited with code N;
+  waiting for changes` when the child finishes on its own.
+  - Ctrl-C stops both chun and the child, since they share the terminal's
+    process group.
+  - Killing only the watcher with `kill` leaves a running child behind.
+- Like Bun's `--watch`, this is a full process restart, not `--hot` (which
+  reloads code in place).

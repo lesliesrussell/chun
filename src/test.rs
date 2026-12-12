@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: chun test [FILTER...] [--json] [-j N] [--timeout SECS] [--test-timeout MS] [--only] [--verbose]";
+const USAGE: &str = "usage: chun test [FILTER...] [--json] [-j N] [--timeout SECS] [--test-timeout MS] [--only] [--watch] [--verbose]";
 const SUFFIXES: &[&str] = &[".test.ss", ".test.sps", ".test.scm"];
 /// Never searched for tests.
 const SKIP_DIRS: &[&str] = &["build", "target", "node_modules"];
