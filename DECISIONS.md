@@ -224,3 +224,68 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
   failures do not change the exit code. Should they?
 - **[open]** No per-test timeout (only per file), no `only`/`skip`, no
   snapshot testing. Add when needed.
+
+## D10. Packages: `chun add` / `chun install` [decided, open questions noted]
+
+- **Interface**: `pkg::Registry` (kind, source, snapshot, releases, suggest).
+  `AkkuIndex` is the only implementation. Resolution, lockfile and install code
+  depend only on the trait and on `Release` (name, version, url, sha256,
+  deps), so a custom registry slots in without touching them.
+- **Index parsing**: the Akku index is Scheme data, so Chez's own reader parses
+  it (`chun __driver akku-index`), not a hand-written Rust parser. Every one of
+  the 856 releases in the live index has a URL+sha256 lock (363 `.tar.xz` from
+  archive.akkuscm.org, 493 `.tgz` from snow-fort.org), so `git` is never
+  needed. Releases with unparseable versions or ranges are skipped, never
+  guessed at.
+- **Versions**: npm-style semver ranges (`^ ~ >= > <= < = || *`), including
+  npm's prerelease rule. **[assumption — verified only against the index's
+  forms]** Akku's semantics match npm's. Unit tests cover the forms in the live
+  index (`^0.0.0-akku`, `>=0.0.0-akku.209 <1.0.0`, `^1.0.0-beta.3`, …).
+- `chun add pkg` with no range picks the highest stable release, or the
+  highest prerelease if a package has only prereleases (chez-srfi has only
+  `0.0.0-akku.N`; the first attempt used `*`, which correctly matched nothing
+  under the prerelease rule and failed loudly). It writes `^<version>` to
+  chun.toml, as Akku does. `[dependencies]` is kept sorted.
+- **Resolution** is deterministic: package names are visited in sorted order,
+  the highest satisfying version wins, and a version pinned in chun.lock is kept
+  while it still satisfies the constraints. No backtracking: an unsatisfiable
+  set is reported with every constraint and who required it.
+- **Determinism claim, precisely**: the same chun.toml with the same chun.lock
+  always installs the same tree (byte-for-byte, tested). The same chun.toml
+  without a lock gives the same chun.lock *for the same index snapshot*
+  (tested). The snapshot's sha256 is recorded in chun.lock. `chun add`
+  refreshes the index; `chun install` uses only chun.lock when it covers the
+  manifest, and never touches the network for metadata (tested with the index
+  unreachable).
+- **Effects are ordered** resolve → download/verify/install → write chun.lock →
+  write chun.toml, so a failed add leaves both files untouched (tested for a
+  conflict, a checksum mismatch, an R7RS-only package and an unknown name).
+- **Install layout** (`.chun/deps/lib`, rebuilt from scratch every time, in
+  lock order):
+  - Chez does **not** decode Akku's `%3a` file names (`srfi/%3a1.sls` is not
+    found for `(srfi :1)`; verified), but chez-srfi locates its include files
+    through `include/resolve ("srfi" "%3a1") …`. So the package tree is copied
+    unchanged under the library-name prefix its paths imply, and each R6RS
+    library also gets a copy at the path Chez computes from its name
+    (`srfi/:1/lists.sls`).
+  - `name.<impl>.sls` files for other implementations are not placed;
+    `.chezscheme.sls` is kept, and Chez's own `library-extensions` prefers it.
+  - Two packages providing the same library file is an error. Two packages
+    shipping the same non-library file (README) means first in lock order
+    wins.
+  - Archives are verified against the index sha256 before extraction and
+    cached by hash. `tar` refuses entries that escape the destination.
+- **Rust dependencies added** (D6): `ureq` (HTTPS, rustls plus bundled webpki
+  roots, so it works in images with no CA bundle; verified in the clean
+  container), `sha2`, `flate2`, `tar`, `lzma-rs`. All pure Rust, so no
+  curl/tar/xz/openssl on the machine. Cost: release binary 4.3 MB → 7.4 MB.
+- **[open — needs owner]** Akku signs its index (GPG, `Akku-index.scm.sig`);
+  chun does **not** verify that signature yet. Integrity currently rests on
+  HTTPS for the index plus sha256 for archives. Snow-fort archive URLs are
+  plain `http://`, protected only by the sha256 from the HTTPS index.
+- **[open]** R7RS-only packages (most snow-fort entries) are rejected with a
+  clear message. Supporting them means doing what `akku-r7rs` does
+  (`define-library` → R6RS wrappers).
+- **[open]** No `chun remove`/`chun update` yet. Editing chun.toml followed by
+  `chun install` re-resolves. `CHUN_AKKU_INDEX` overrides the index location
+  (mirror, file path, tests). Should it also be settable in chun.toml?

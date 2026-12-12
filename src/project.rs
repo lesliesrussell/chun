@@ -15,6 +15,8 @@ pub struct Project {
     pub entry: PathBuf,
     /// Source library directories, absolute.
     pub lib_dirs: Vec<PathBuf>,
+    /// chun-q6d: [dependencies] name -> range string.
+    pub deps: std::collections::BTreeMap<String, String>,
 }
 
 impl Project {
@@ -52,11 +54,28 @@ impl Project {
                 .and_then(|a| a.iter().map(|x| x.as_str().map(str::to_string)).collect())
                 .ok_or_else(|| format!("{}: `libs` must be an array of strings", path.display()))?,
         };
+        // chun-q6d
+        let mut deps = std::collections::BTreeMap::new();
+        if let Some(t) = doc.get("dependencies") {
+            let t = t
+                .as_table_like()
+                .ok_or_else(|| format!("{}: [dependencies] must be a table", path.display()))?;
+            for (k, v) in t.iter() {
+                let r = v.as_str().ok_or_else(|| {
+                    format!(
+                        "{}: dependency `{k}` must be a version range string, e.g. \"^1.0.0\"",
+                        path.display()
+                    )
+                })?;
+                deps.insert(k.to_string(), r.to_string());
+            }
+        }
         Ok(Project {
             root: root.to_path_buf(),
             name,
             entry,
             lib_dirs: libs.iter().map(|l| root.join(l)).collect(),
+            deps,
         })
     }
 

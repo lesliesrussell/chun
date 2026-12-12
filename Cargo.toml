@@ -11,6 +11,13 @@ build = "build.rs"
 # Parses AND edits chun.toml while preserving the user's comments/formatting
 # (needed by `chun add`). See DECISIONS.md D6.
 toml_edit = "0.22"
+# chun-q6d: package fetching (DECISIONS.md D10). All pure Rust; nothing is
+# needed on the machine (no curl/tar/xz/openssl).
+ureq = "2"        # HTTPS client (rustls), blocking, small
+sha2 = "0.10"     # verify package archives against the index's sha256
+flate2 = "1"      # .tgz (snow-fort), pure-Rust miniz backend
+tar = "0.4"       # archive extraction with path-escape protection
+lzma-rs = "0.3"   # .tar.xz (archive.akkuscm.org repacks)
 
 [profile.release]
 lto = true

@@ -131,10 +131,70 @@
       rest)
     (exit 0))
 
+  ;; chun-q6d
+  ;; Package support: Scheme data is parsed with Chez's own reader and handed
+  ;; to the Rust side as tab-separated lines.
+  (define (name->string n) (if (string? n) n (format "~s" n)))
+  (define (field key fields)
+    (let ([e (and (list? fields) (assq key (filter pair? fields)))]) (and e (cdr e))))
+
+  ;; akku-index: rest = (index-file). Prints, per release with a URL lock:
+  ;;   P <name> <version> <url> <sha256>   then   D <dep-name> <range> ...
+  (define (cmd-akku-index libs opts rest)
+    (define (emit-version name vf)
+      (let* ([ver (field 'version vf)]
+             [lock (field 'lock vf)]
+             [loc (and lock (field 'location lock))]
+             [url (and loc (pair? loc) (field 'url loc))]
+             [content (and lock (field 'content lock))]
+             [sha (and content (pair? content) (field 'sha256 content))])
+        (when (and ver url sha (string? (car ver)) (string? (car url)) (string? (car sha)))
+          (printf "P\t~a\t~a\t~a\t~a~%" (name->string name) (car ver) (car url) (car sha))
+          (for-each
+            (lambda (d)
+              (when (and (list? d) (= (length d) 2) (string? (cadr d)))
+                (printf "D\t~a\t~a~%" (name->string (car d)) (cadr d))))
+            (or (field 'depends vf) '())))))
+    (call-with-input-file (car rest)
+      (lambda (in)
+        (let loop ()
+          (let ([x (read in)])
+            (unless (eof-object? x)
+              (when (and (pair? x) (eq? (car x) 'package))
+                (let ([name (field 'name (cdr x))] [versions (field 'versions (cdr x))])
+                  (when (and name versions)
+                    (for-each (lambda (vf) (emit-version (car name) vf)) versions))))
+              (loop))))))
+    (exit 0))
+
+  ;; scan-libs: rest = (root relpath ...). For each file prints
+  ;;   L <relpath> <component> ...   for (library (name ...) ...)
+  ;;   R7 <relpath>                  for (define-library ...)
+  ;; and nothing for anything else (or unreadable files).
+  (define (cmd-scan-libs libs opts rest)
+    (let ([root (car rest)])
+      (for-each
+        (lambda (rel)
+          (guard (c [#t (void)])
+            (let ([form (call-with-input-file (string-append root "/" rel) read)])
+              (when (pair? form)
+                (case (car form)
+                  [(library)
+                   (let ([parts (filter (lambda (x) (or (symbol? x) (string? x)))
+                                        (if (pair? (cdr form)) (cadr form) '()))])
+                     (unless (null? parts)
+                       (printf "L\t~a~{\t~a~}~%" rel
+                               (map (lambda (x) (if (symbol? x) (symbol->string x) x)) parts))))]
+                  [(define-library) (printf "R7\t~a~%" rel)])))))
+        (cdr rest)))
+    (exit 0))
+
   (define commands
     (list (cons "run" cmd-run)
           (cons "build" cmd-build)
-          (cons "test-prepare" cmd-test-prepare)))
+          (cons "test-prepare" cmd-test-prepare)
+          (cons "akku-index" cmd-akku-index)
+          (cons "scan-libs" cmd-scan-libs)))
 
   (scheme-start
     (lambda args

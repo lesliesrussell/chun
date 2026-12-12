@@ -1,9 +1,11 @@
 // chun-bru
 //! chun: a Bun-style toolchain for Chez Scheme.
 
+mod add;
 mod build;
 mod chez;
 mod init;
+mod pkg;
 mod project;
 mod run;
 mod test;
@@ -19,6 +21,8 @@ Commands:
   init [dir]            Create a new project (in dir, or the current directory)
   run [file] [args...]  Run a program (default: the manifest's entry)
   build [-o PATH]       Build a self-contained executable (default: build/<name>)
+  add <pkg>[@range]...  Add packages from the Akku index (writes chun.lock)
+  install               Install dependencies (from chun.lock when it is current)
   test [FILTER...]      Run *.test.ss files in parallel [--json] [-j N] [--timeout S] [-v]
 
 Options:
@@ -48,6 +52,8 @@ fn main() {
         "run" => run::main(rest),
         "build" => build::main(rest),
         "test" => test::main(rest),
+        "add" => add::add(rest),
+        "install" => add::install_cmd(rest),
         // Hidden: raw driver access, used by chun itself for child processes.
         "__driver" => chez::run_driver(rest),
         "-h" | "--help" | "help" => {

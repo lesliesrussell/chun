@@ -29,6 +29,12 @@ build:
 test *args:
     cargo test -- {{ args }}
 
+# chun-q6d
+# Tests that need the network (real Akku archive)
+[group('verify')]
+test-network:
+    cargo test --test add -- --ignored
+
 # Clippy with warnings as errors
 [group('verify')]
 lint:
