@@ -331,8 +331,7 @@ with a regression test:
   not `NOTICE`, so it never overwrites a NOTICE of the user's own in that
   directory. Components added later (e.g. statically linked musl) append
   their license through `notice::Extra`.
-- Copyright line: "The chun authors". **[open]** Change it if you want a
-  named holder.
+- Copyright holder: Leslie Russell (owner decision, 2026-12-12), in `NOTICE`.
 - **[open]** Binary releases of **chun itself** (static on Linux, so they
   also contain musl, MIT) also contain 101 Rust crates
   (all permissive: MIT, Apache-2.0, ISC, BSD-3-Clause, Zlib, Unicode-3.0,

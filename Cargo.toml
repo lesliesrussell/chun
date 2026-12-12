@@ -5,6 +5,7 @@ version = "0.1.0"
 edition = "2024"
 description = "A Bun-style toolchain for Chez Scheme"
 license = "Apache-2.0"
+authors = ["Leslie Russell"]
 build = "build.rs"
 
 [dependencies]
