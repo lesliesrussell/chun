@@ -205,3 +205,39 @@ fn hanging_import_respects_timeout() {
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(json(&o)["files"][0]["status"], "timeout");
 }
+
+// chun-v1y
+#[test]
+fn plain_run_of_a_failing_test_file_exits_1() {
+    let s = project("t-plainrun");
+    // Passing file: exit 0.
+    ok(&s.chun("demo", &["run", "test/greet.test.ss"]));
+    s.write(
+        "demo/test/bad.test.ss",
+        "(import (chezscheme) (chun test))\n(test \"no\" (assert-true #f))\n(test \"yes\" (assert-true #t))\n",
+    );
+    let o = s.chun("demo", &["run", "test/bad.test.ss"]);
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    assert!(
+        stdout(&o).contains("FAIL no") && stdout(&o).contains("PASS yes"),
+        "{}",
+        stdout(&o)
+    );
+    // An explicit (exit) after a failure is still a failure; other codes pass through.
+    s.write(
+        "demo/test/bad2.test.ss",
+        "(import (chezscheme) (chun test))\n(test \"no\" (assert-true #f))\n(exit)\n",
+    );
+    assert_eq!(
+        s.chun("demo", &["run", "test/bad2.test.ss"]).status.code(),
+        Some(1)
+    );
+    s.write(
+        "demo/test/bad3.test.ss",
+        "(import (chezscheme) (chun test))\n(test \"no\" (assert-true #f))\n(exit 7)\n",
+    );
+    assert_eq!(
+        s.chun("demo", &["run", "test/bad3.test.ss"]).status.code(),
+        Some(7)
+    );
+}

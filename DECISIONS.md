@@ -209,8 +209,10 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
 - `--json`: a single JSON document on stdout (`version`, `ok`, `summary`,
   `files[].tests[]`, captured stdout/stderr). `serde_json` is a
   **dev-dependency only**, used to validate this output in tests.
-- **[open]** When a test file runs under plain `chun run`, results print, but
-  failures do not change the exit code. Should they?
+- Under plain `chun run`, a test file prints its results, and if any test
+  failed the program exits 1 (owner decision, 2026-12-12). A successful
+  exit (normal end, `(exit)`, `(exit 0)`) becomes 1; other exit codes pass
+  through.
 - **[open]** No per-test timeout (only per file), no `only`/`skip`, no
   snapshot testing. Add when needed.
 

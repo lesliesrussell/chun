@@ -10,7 +10,8 @@
 ;; Under `chun test`, results go one line per test to the file named by
 ;; CHUN_TEST_REPORT:  status TAB name TAB milliseconds TAB message
 ;; (status is pass/fail; \ TAB and newline in fields are escaped as \\ \t \n).
-;; Otherwise (e.g. `chun run x.test.ss`) results are printed for humans.
+;; Otherwise (e.g. `chun run x.test.ss`) results are printed for humans, and
+;; the program exits 1 if any test failed.
 (library (chun test)
   (export test describe assert-equal assert-true assert-false assert-raises)
   (import (chezscheme))
@@ -96,9 +97,23 @@
          (fprintf port "~a\t~a\t~a\t~a\n" status (escape name) ms (escape message))
          (flush-output-port port)]
         [else
+         (when (string=? status "fail") (note-failure!)) ; chun-v1y
          (printf "~a ~a (~ams)~%" (if (string=? status "pass") "PASS" "FAIL") name ms)
          (unless (string=? message "")
            (printf "    ~a~%" message))])))
+
+;; chun-v1y: outside `chun test`, a failed test makes the program exit 1:
+  ;; a successful exit (normal end, (exit), (exit 0)) is turned into 1.
+  (define failed? #f)
+  (define (note-failure!)
+    (unless failed?
+      (set! failed? #t)
+      (let ([orig (exit-handler)])
+        (exit-handler
+          (lambda args
+            (if (or (null? args) (eqv? (car args) 0))
+                (orig 1)
+                (apply orig args)))))))
 
   (define (elapsed-ms t0)
     (let ([d (time-difference (current-time 'time-monotonic) t0)])
