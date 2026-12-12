@@ -58,6 +58,17 @@ spike-test:
 spike-test-linux:
     spike/test-linux.sh
 
+# chun-il6
+# Build the Linux builder image (pinned Chez 10.4.1 + Rust)
+[group('verify')]
+builder-image:
+    podman build -t chun-builder:latest -f ci/builder.Containerfile ci
+
+# The brief's done-check: clean container init/run/test/build, then run the output bare
+[group('verify')]
+e2e-linux:
+    ci/e2e-linux.sh
+
 # Remove build artifacts (keeps .beads, .omc and local state)
 [group('clean')]
 clean:

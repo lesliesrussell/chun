@@ -1,6 +1,7 @@
 // chun-bru
 //! chun: a Bun-style toolchain for Chez Scheme.
 
+mod build;
 mod chez;
 mod init;
 mod project;
@@ -16,6 +17,7 @@ Usage: chun <command> [args]
 Commands:
   init [dir]            Create a new project (in dir, or the current directory)
   run [file] [args...]  Run a program (default: the manifest's entry)
+  build [-o PATH]       Build a self-contained executable (default: build/<name>)
 
 Options:
   -h, --help            Show this help
@@ -42,6 +44,7 @@ fn main() {
     let code = match cmd {
         "init" => init::main(rest),
         "run" => run::main(rest),
+        "build" => build::main(rest),
         // Hidden: raw driver access, used by chun itself for child processes.
         "__driver" => chez::run_driver(rest),
         "-h" | "--help" | "help" => {

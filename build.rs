@@ -39,6 +39,16 @@ fn main() {
         stage(&p, &out.join(p.file_name().unwrap()));
     }
     compile_runtime(&chez, &out);
+    // chun-il6: start-up boot file for `chun build` outputs.
+    let launcher = out.join("launcher.boot");
+    let script = format!(
+        "(compile-file-message #f)\n(optimize-level 2)\n(compile-file {} {})\n(make-boot-file {} '(\"scheme\" \"petite\") {})\n",
+        sq(&out.join("launcher.ss")),
+        sq(&out.join("launcher.so")),
+        sq(&launcher),
+        sq(&out.join("launcher.so"))
+    );
+    run_script(&chez, &out, &script, &launcher);
 
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     println!("cargo:rustc-env=CHUN_CHEZ_VERSION={CHEZ_VERSION}");
@@ -152,20 +162,32 @@ fn compile_runtime(chez: &Path, out: &Path) {
     let mut objs = Vec::new();
     for l in &libs {
         let so = l.with_extension("so");
-        script += &format!("(compile-library {:?} {:?})\n", l, so);
+        script += &format!("(compile-library {} {})\n", sq(l), sq(&so));
         objs.push(so);
     }
     let driver = out.join("driver.so");
-    script += &format!("(compile-file {:?} {:?})\n", out.join("driver.ss"), driver);
+    script += &format!(
+        "(compile-file {} {})\n",
+        sq(&out.join("driver.ss")),
+        sq(&driver)
+    );
     objs.push(driver);
     let boot = out.join("driver.boot");
-    let objs: Vec<String> = objs.iter().map(|o| format!("{:?}", o)).collect();
+    let objs: Vec<String> = objs.iter().map(|o| sq(o)).collect();
     script += &format!(
-        "(make-boot-file {:?} '(\"scheme\" \"petite\") {})\n",
-        boot,
+        "(make-boot-file {} '(\"scheme\" \"petite\") {})\n",
+        sq(&boot),
         objs.join(" ")
     );
     run_script(chez, out, &script, &boot);
+}
+
+/// A path as a Scheme string literal.
+fn sq(p: &Path) -> String {
+    let s = p
+        .to_str()
+        .unwrap_or_else(|| die(&format!("non-UTF-8 path {}", p.display())));
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// Runs a Chez script with --script (non-zero exit on any error) and checks

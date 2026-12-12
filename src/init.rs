@@ -110,6 +110,6 @@ libs = ["src"]
 "#
             ),
         ),
-        (".gitignore".into(), "/.chun/\n".into()),
+        (".gitignore".into(), "/.chun/\n/build/\n".into()),
     ]
 }

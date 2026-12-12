@@ -38,6 +38,11 @@ impl Sandbox {
     }
 
     pub fn cmd(&self, exe: &str, cwd: &str, args: &[&str]) -> Output {
+        self.cmd_env(exe, cwd, args, &[])
+    }
+
+    // chun-il6
+    pub fn cmd_env(&self, exe: &str, cwd: &str, args: &[&str], envs: &[(&str, &str)]) -> Output {
         Command::new(exe)
             .args(args)
             .current_dir(self.dir.join(cwd))
@@ -45,6 +50,7 @@ impl Sandbox {
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &self.dir)
             .env("XDG_CACHE_HOME", self.dir.join(".cache"))
+            .envs(envs.iter().copied())
             .output()
             .unwrap_or_else(|e| panic!("spawn {exe}: {e}"))
     }

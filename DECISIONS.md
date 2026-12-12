@@ -160,3 +160,36 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
 - **[open]** Should `chun run` with no manifest entry fall back to `main.ss`
   in the current directory? Currently it fails with a hint instead (no silent
   fallback).
+
+## D8. `chun build` [decided, open questions noted]
+
+- Pipeline: (1) in-process Chez: `compile-program` with `generate-wpo-files #t`,
+  then `compile-whole-program` (libraries not visible at run time); (2) write
+  the toolchain embedded in chun (libkernel/liblz4/libz, scheme.h, boot files,
+  launcher.boot, app_main.c) to `$cache/toolchain/chun<ver>-chez<ver>-<machine>/`,
+  rewriting only files whose bytes differ, via write-then-rename; (3) generate
+  `.chun/build/blobs.S` and link with `$CC` (default `cc`). A demo build takes
+  ≈0.17 s.
+- Build objects live in `.chun/obj-build/O<level>/`, **separate from `run`'s
+  `.chun/obj/`**: objects compiled by `run` have no `.wpo` files, and Chez's
+  library manager will not recompile an up-to-date `.so` to produce one. Each
+  optimize level gets its own tree because Chez does not recompile when only
+  compiler parameters change.
+- Any library `compile-whole-program` cannot incorporate is a hard error, never
+  a silent dynamic fallback.
+- Defaults: `--optimize-level 2` (safe); `3` is allowed but documented as
+  unsafe. `generate-inspector-information #f` for smaller output. Output is
+  `build/<name>` (gitignored by `chun init`) or `-o PATH`.
+- Both `petite.boot` and `scheme.boot` are embedded, so `eval`/`compile` behave
+  as under `chun run`. Cost: ≈1.1 MB of a ≈4.0 MB demo binary. **[open]** Do you
+  want a `--petite` option (smaller binaries, interpreter-only `eval`)?
+- Testable proof of whole-program mode: a library that is statically imported
+  is not reachable through `(environment '(lib))` in the built binary, but is
+  under `chun run` (`tests/build.rs::build_is_whole_program`).
+- A missing C compiler is reported with an install hint (and `CC` override),
+  not a raw spawn error.
+- Linux check: `ci/e2e-linux.sh` builds chun in `ci/builder.Containerfile`,
+  then runs `chun init demo && cd demo && chun run && chun build` in a
+  `debian:trixie-slim` that has only `gcc libc6-dev` installed, and runs the output
+  in a bare `debian:trixie-slim`. Passing as of this slice (the `chun test` step
+  is added with the test slice).

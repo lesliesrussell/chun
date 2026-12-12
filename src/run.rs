@@ -25,7 +25,7 @@ pub fn main(args: &[String]) -> i32 {
         );
     }
     let dirs = match &project {
-        Some(p) => p.library_dirs(&[]),
+        Some(p) => p.library_dirs(&p.state_dir().join("obj"), &[]),
         None => standalone_dirs(&file),
     };
     let mut dargs = vec!["run".to_string()];

@@ -88,8 +88,37 @@
     (load-program (car rest))
     (exit 0))
 
+  ;; chun-il6
+  ;; build: rest = (entry objdir out.so). Whole-program compiles the entry and
+  ;; every library it imports into one object file. Objects (and .wpo files)
+  ;; go to objdir, which must not be shared with `run`'s object tree: objects
+  ;; compiled without .wpo files would be silently left out.
+  (define (cmd-build libs opts rest)
+    (unless (= (length rest) 3) (internal-error "build: want entry objdir out"))
+    (let* ([entry (car rest)] [objdir (cadr rest)] [out (caddr rest)]
+           [prog-so (string-append objdir "/" (path-root (path-last entry)) ".so")]
+           [prog-wpo (string-append (path-root prog-so) ".wpo")])
+      (setup-libs libs)
+      (generate-wpo-files #t)
+      (generate-inspector-information #f)
+      (optimize-level (string->number (opt opts "optimize-level" "2")))
+      (mkdir-p objdir)
+      (compile-program entry prog-so)
+      (let ([missing (compile-whole-program prog-wpo out)])
+        (unless (null? missing)
+          (eprintf "error: could not compile these libraries into the executable: ~{~s~^ ~}~%" missing)
+          (eprintf "  hint: they have no whole-program (.wpo) form; delete .chun/obj-build and rebuild~%")
+          (exit 1)))
+      (exit 0)))
+
+  (define (mkdir-p dir)
+    (unless (or (string=? dir "") (file-directory? dir))
+      (mkdir-p (path-parent dir))
+      (mkdir dir)))
+
   (define commands
-    (list (cons "run" cmd-run)))
+    (list (cons "run" cmd-run)
+          (cons "build" cmd-build)))
 
   (scheme-start
     (lambda args

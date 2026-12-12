@@ -11,7 +11,6 @@ pub const STATE_DIR: &str = ".chun";
 
 pub struct Project {
     pub root: PathBuf,
-    #[allow(dead_code)] // read by `chun build` (next slice)
     pub name: String,
     pub entry: PathBuf,
     /// Source library directories, absolute.
@@ -68,8 +67,10 @@ impl Project {
     /// (source dir, object dir) pairs handed to Chez's `library-directories`.
     /// Objects mirror the project layout under .chun/obj so they are never
     /// written next to sources.
-    pub fn library_dirs(&self, extra: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
-        let obj = self.state_dir().join("obj");
+    /// `obj_root` separates object trees compiled with different settings
+    /// (e.g. `chun build` needs .wpo files and its own optimize level).
+    pub fn library_dirs(&self, obj_root: &Path, extra: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
+        let obj = obj_root.to_path_buf();
         let mut v = Vec::new();
         for d in self.lib_dirs.iter().chain(extra) {
             let rel = d.strip_prefix(&self.root).unwrap_or(d);
