@@ -67,8 +67,8 @@ container, the binary runs in a bare `debian:trixie-slim` (no `cc`, no
   embedded runtime is identical everywhere. Linux builds use
   `./configure --disable-x11 --disable-curses`, so the kernel needs no
   ncurses/tinfo (often missing from minimal images). The cost: no expression
-  editor in a Linux REPL. The macOS build uses Chez 10.4.1 built from source for macOS 11 (`just
-  chez-macos`, D15), also without curses.
+  editor in a Linux REPL. The macOS build uses Homebrew's 10.4.1, which links
+  the system `libncurses` that every Mac has.
 - Linux executables are fully static (musl). See D15: owner decision
   2026-12-12, "they should run in any distro". (The spike's original glibc
   build is kept in `spike/` as the record of the spike.)
@@ -525,23 +525,16 @@ Owner decision (2026-12-12): "they should run in any distro".
   from the 1.2.5 release; `third_party/musl/`) on Linux builds (D12).
 - **macOS stays dynamic** against libSystem: Apple supports no static
   libc, and libSystem is on every Mac.
-- **macOS 11 and later** (chun-i8d, owner decision 2026-12-12). A correction
-  first: this section used to claim outputs needed macOS 11+, which was wrong.
-  Homebrew's Chez is compiled for the macOS it was built on (27), so chun and
-  its outputs needed macOS 27. Now:
-  - `just chez-macos` (`ci/build-chez-macos.sh`) builds Chez 10.4.1 from the
-    upstream release with `MACOSX_DEPLOYMENT_TARGET=11.0`
-    (`--disable-curses`), into `~/.cache/chun-dev/`.
-  - On macOS, build.rs uses only that build. It refuses any `libkernel.a`
-    whose objects target a newer macOS (checked with `otool`), so a
-    Homebrew Chez can't sneak back in.
-  - `.cargo/config.toml` sets the deployment target for chun itself, and
-    `chun build` links outputs with `-mmacosx-version-min=11.0`.
-  - Verified: chun and a built program both carry `minos 11.0` and link
-    only libSystem and libiconv. Both run on this macOS 27 (a minimum
-    target, not a fixed version). Not run on an actual macOS 11 machine.
-  - macOS 11 is the oldest release on Apple Silicon. Intel Macs are not
-    built or tested here.
+- **Minimum macOS = the build machine's** (owner decision, 2026-12-12; chun-gze).
+  Homebrew's Chez is compiled for the macOS Homebrew built it on. So chun,
+  and every program it builds, carries that version as its minimum: macOS 27
+  here. A Mac on an older release refuses to launch them.
+  - The owner chose this over pinning an older target. Apple drops old
+    releases anyway, and a pin needs a Chez built from source.
+  - A pin to macOS 11 was built and verified, then reverted (chun-i8d,
+    chun-gze). If it's ever wanted: build Chez with
+    `MACOSX_DEPLOYMENT_TARGET`, set the same for cargo, and link outputs
+    with `-mmacosx-version-min`.
 - **Evidence** (`just e2e-linux`, arm64):
   - chun is built in the musl builder and checked static (no `INTERP`, no
     `NEEDED`).

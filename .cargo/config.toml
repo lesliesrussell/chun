@@ -1,4 +1,0 @@
-# chun-i8d: chun for macOS supports macOS 11 and later (DECISIONS.md D15).
-# Applies to rustc's link and to C code built by crates (ring).
-[env]
-MACOSX_DEPLOYMENT_TARGET = "11.0"

@@ -10,22 +10,6 @@ use std::process::Command;
 
 /// The one Chez version chun embeds (DECISIONS.md D3).
 const CHEZ_VERSION: &str = "10.4.1";
-/// chun-i8d: oldest macOS that chun and its outputs support.
-const MACOS_MIN: &str = "11.0";
-
-fn is_macos() -> bool {
-    env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos"
-}
-
-/// chun-i8d: where `just chez-macos` installs Chez built for MACOS_MIN.
-fn macos_chez_prefix() -> PathBuf {
-    let cache = env::var("XDG_CACHE_HOME")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env::var("HOME").unwrap()).join(".cache"));
-    cache.join(format!("chun-dev/chez-{CHEZ_VERSION}-macos11"))
-}
 
 fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
@@ -37,11 +21,6 @@ fn main() {
 
     let lib = find_chez_lib();
     check_header_version(&lib);
-    if is_macos() {
-        check_macos_min(&lib);
-    } else {
-        println!("cargo:rustc-env=CHUN_MACOS_MIN=");
-    }
     let chez = find_chez_exe();
 
     // Stage runtime files for include_bytes!.
@@ -120,7 +99,7 @@ fn main() {
         return;
     }
     let sys: &[&str] = if os == "macos" {
-        &["iconv"] // chun-i8d: Chez built --disable-curses
+        &["iconv", "ncurses"]
     } else {
         &["m", "dl", "pthread", "rt"]
     };
@@ -188,23 +167,6 @@ fn find_chez_lib() -> PathBuf {
         }
         die(&format!("CHUN_CHEZ_LIB={} has no scheme.h", p.display()));
     }
-    // chun-i8d: on macOS only a Chez built for MACOS_MIN will do; no
-    // silent fallback to Homebrew's (which targets the build machine's macOS).
-    if is_macos() {
-        let root = macos_chez_prefix().join(format!("lib/csv{CHEZ_VERSION}"));
-        if let Ok(rd) = fs::read_dir(&root) {
-            for e in rd.flatten() {
-                if e.path().join("libkernel.a").is_file() {
-                    return e.path();
-                }
-            }
-        }
-        die(&format!(
-            "no Chez {CHEZ_VERSION} built for macOS {MACOS_MIN} at {}.\n  \
-             Fix: run `just chez-macos` once (or set CHUN_CHEZ_LIB).",
-            root.display()
-        ));
-    }
     let roots = [
         format!("/opt/homebrew/opt/chezscheme/lib/csv{CHEZ_VERSION}"),
         format!("/usr/local/opt/chezscheme/lib/csv{CHEZ_VERSION}"),
@@ -228,30 +190,6 @@ fn find_chez_lib() -> PathBuf {
     ))
 }
 
-/// chun-i8d: every object in libkernel.a must target MACOS_MIN or older.
-fn check_macos_min(lib: &Path) {
-    println!("cargo:rustc-env=CHUN_MACOS_MIN={MACOS_MIN}");
-    let o = Command::new("otool")
-        .arg("-l")
-        .arg(lib.join("libkernel.a"))
-        .output()
-        .unwrap_or_else(|e| die(&format!("running otool: {e}")));
-    let text = String::from_utf8_lossy(&o.stdout);
-    let want: f64 = MACOS_MIN.parse().unwrap();
-    for l in text.lines() {
-        if let Some(v) = l.trim().strip_prefix("minos ") {
-            let got: f64 = v.trim().parse().unwrap_or(f64::MAX);
-            if got > want {
-                die(&format!(
-                    "{} targets macOS {v}, newer than chun's minimum {MACOS_MIN}.\n  \
-                     Fix: run `just chez-macos` and unset CHUN_CHEZ_LIB.",
-                    lib.display()
-                ));
-            }
-        }
-    }
-}
-
 fn check_header_version(lib: &Path) {
     let h = fs::read_to_string(lib.join("scheme.h")).unwrap();
     let want = format!("#define VERSION \"{CHEZ_VERSION}\"");
@@ -267,19 +205,11 @@ fn check_header_version(lib: &Path) {
 fn find_chez_exe() -> PathBuf {
     let cands: Vec<String> = match env::var("CHUN_CHEZ") {
         Ok(p) => vec![p],
-        Err(_) => {
-            let mut v: Vec<String> = Vec::new();
-            if is_macos() {
-                // chun-i8d: the same build as the kernel
-                v.push(macos_chez_prefix().join("bin/scheme").display().to_string());
-            }
-            v.extend([
-                "chez".into(),
-                "scheme".into(),
-                "/opt/chez/bin/scheme".into(),
-            ]);
-            v
-        }
+        Err(_) => vec![
+            "chez".into(),
+            "scheme".into(),
+            "/opt/chez/bin/scheme".into(),
+        ],
     };
     for c in &cands {
         if let Ok(o) = Command::new(c).arg("--version").output() {
