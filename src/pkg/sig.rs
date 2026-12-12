@@ -53,6 +53,11 @@ fn parse_sigs(bytes: &[u8]) -> Result<Vec<StandaloneSignature>, String> {
     Ok(sigs)
 }
 
+// chun-3ie
+fn can_sign(sk: &pgp::composed::SignedPublicSubKey) -> bool {
+    sk.signatures.iter().any(|b| b.key_flags().sign())
+}
+
 /// Verifies `data` against the detached `sig`. Returns the fingerprint of the
 /// (sub)key that made the good signature.
 pub fn verify(data: &[u8], sig: &[u8], keyring: &[u8]) -> Result<String, String> {
@@ -65,7 +70,7 @@ pub fn verify(data: &[u8], sig: &[u8], keyring: &[u8]) -> Result<String, String>
         k.verify()
             .map_err(|e| format!("trusted key {} is not valid: {e}", fpr(&k.primary_key)))?;
         trusted.push(fpr(&k.primary_key));
-        for sk in &k.public_subkeys {
+        for sk in k.public_subkeys.iter().filter(|sk| can_sign(sk)) {
             trusted.push(fpr(&sk.key));
         }
     }
@@ -77,7 +82,9 @@ pub fn verify(data: &[u8], sig: &[u8], keyring: &[u8]) -> Result<String, String>
             if s.verify(&k.primary_key, data).is_ok() {
                 return Ok(fpr(&k.primary_key));
             }
-            for sk in &k.public_subkeys {
+            // chun-3ie: only subkeys bound for signing count (not e.g. an
+            // authentication- or encryption-only subkey).
+            for sk in k.public_subkeys.iter().filter(|sk| can_sign(sk)) {
                 if s.verify(&sk.key, data).is_ok() {
                     return Ok(fpr(&sk.key));
                 }

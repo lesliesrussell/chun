@@ -12,6 +12,16 @@ use std::path::Path;
 fn tarball(files: &[(&str, &str)]) -> Vec<u8> {
     let mut b = tar::Builder::new(Vec::new());
     for (path, body) in files {
+        // chun-3ie: a body "->TARGET" makes a symlink entry.
+        if let Some(target) = body.strip_prefix("->") {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Symlink);
+            h.set_size(0);
+            h.set_mode(0o777);
+            h.set_mtime(0);
+            b.append_link(&mut h, path, target).unwrap();
+            continue;
+        }
         let mut h = tar::Header::new_gnu();
         h.set_size(body.len() as u64);
         h.set_mode(0o644);
@@ -44,34 +54,37 @@ fn fixture_key(which: &str) -> String {
 }
 
 fn sign(data: &[u8], which: &str) -> Vec<u8> {
+    sign_with(data, which, None)
+}
+
+/// chun-3ie: signs with the primary key, or with secret subkey `sub`.
+fn sign_with(data: &[u8], which: &str, sub: Option<usize>) -> Vec<u8> {
     use pgp::composed::{Deserializable, SignedSecretKey, StandaloneSignature};
     use pgp::crypto::hash::HashAlgorithm;
     use pgp::packet::{SignatureConfig, SignatureType, Subpacket, SubpacketData};
     use pgp::ser::Serialize;
-    use pgp::types::{KeyDetails, Password};
+    use pgp::types::{KeyDetails, Password, SecretKeyTrait};
     let path = format!(
         "{}/tests/fixtures/test-{which}.sec.gpg",
         env!("CARGO_MANIFEST_DIR")
     );
     let key = SignedSecretKey::from_bytes(&std::fs::read(path).unwrap()[..]).unwrap();
-    let mut cfg = SignatureConfig::v4(
-        SignatureType::Binary,
-        key.primary_key.algorithm(),
-        HashAlgorithm::Sha256,
-    );
-    cfg.hashed_subpackets = vec![
-        Subpacket::regular(SubpacketData::SignatureCreationTime(
-            chrono::SubsecRound::trunc_subsecs(chrono::Utc::now(), 0),
-        ))
-        .unwrap(),
-        Subpacket::regular(SubpacketData::IssuerFingerprint(
-            key.primary_key.fingerprint(),
-        ))
-        .unwrap(),
-    ];
-    let sig = cfg
-        .sign(&key.primary_key, &Password::empty(), data)
-        .unwrap();
+    fn sign_by<K: SecretKeyTrait + KeyDetails>(k: &K, data: &[u8]) -> pgp::packet::Signature {
+        let mut cfg =
+            SignatureConfig::v4(SignatureType::Binary, k.algorithm(), HashAlgorithm::Sha256);
+        cfg.hashed_subpackets = vec![
+            Subpacket::regular(SubpacketData::SignatureCreationTime(
+                chrono::SubsecRound::trunc_subsecs(chrono::Utc::now(), 0),
+            ))
+            .unwrap(),
+            Subpacket::regular(SubpacketData::IssuerFingerprint(k.fingerprint())).unwrap(),
+        ];
+        cfg.sign(k, &Password::empty(), data).unwrap()
+    }
+    let sig = match sub {
+        None => sign_by(&key.primary_key, data),
+        Some(i) => sign_by(&key.secret_subkeys[i].key, data),
+    };
     StandaloneSignature::new(sig).to_bytes().unwrap()
 }
 
@@ -812,5 +825,154 @@ fn r7rs_packages_are_converted_and_usable() {
     assert_eq!(
         ok(&s.cmd(s.path("demo/build/demo").to_str().unwrap(), ".", &[])),
         "(hi x chez 8 x 99 0 2 a|bA)"
+    );
+}
+
+// chun-3ie: the real Akku key signs with a subkey; cover that path offline.
+#[test]
+fn index_signatures_by_subkeys_need_signing_flag() {
+    use sha1::{Digest, Sha1};
+    let s = Sandbox::new("sigsub");
+    let idx = registry(&s, &[simple("a", "1.0.0", &[])]);
+    ok(&s.chun(".", &["init", "demo"]));
+    let data = std::fs::read(&idx).unwrap();
+    let h: String = Sha1::digest(&data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let sig_path = s.path(&format!("registry/by-sha1/{}/{h}.sig", &h[..2]));
+    let key = fixture_key("subkey");
+    let run = || {
+        s.cmd_env(
+            chun(),
+            "demo",
+            &["add", "a"],
+            &[("CHUN_AKKU_INDEX", &idx), ("CHUN_AKKU_KEY", &key)],
+        )
+    };
+
+    // The auth-only subkey (index 1) makes a valid signature, but may not sign.
+    std::fs::write(&sig_path, sign_with(&data, "subkey", Some(1))).unwrap();
+    let o = run();
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("no valid signature from a trusted key"),
+        "{}",
+        stderr(&o)
+    );
+
+    // Several signatures: an unknown key's first, then the signing subkey's.
+    let mut both = sign(&data, "untrusted");
+    both.extend(sign_with(&data, "subkey", Some(0)));
+    std::fs::write(&sig_path, both).unwrap();
+    ok(&run());
+}
+
+// chun-3ie: regression tests for the second review.
+#[test]
+fn r7rs_conversion_review_fixes() {
+    let s = Sandbox::new("r7fix");
+    s.write("secret.scm", "(define leaked \"TOKEN-123\")");
+    let secret = s.path("secret.scm").display().to_string();
+    let link_target = format!("->{secret}");
+    let abs_include = format!(
+        "(define-library (r7 abs) (export leaked) (import (scheme base)) (include \"{secret}\"))"
+    );
+    let base = pkg_with(
+        "r7base",
+        &[(
+            "scheme/base.sls",
+            "(library (scheme base) (export define begin quote list) (import (rnrs)))",
+        )],
+    );
+    let mut r7 = pkg_with(
+        "r7fix",
+        &[
+            // include escapes: `..`, absolute, and through a symlink
+            (
+                "r7/up.sld",
+                "(define-library (r7 up) (export leaked) (import (scheme base)) (include \"../../../../../../../../secret.scm\"))",
+            ),
+            ("r7/abs.sld", &abs_include),
+            ("r7/link.scm", &link_target),
+            (
+                "r7/via.sld",
+                "(define-library (r7 via) (export leaked) (import (scheme base)) (include \"link.scm\"))",
+            ),
+            // `#;` must not swallow the rest of the line
+            (
+                "r7/dc.sld",
+                "(define-library (r7 dc) (export dc) (import (library (scheme base)))\n  (begin (define dc (list #;1 \"a|b\" '|c\\|d| #\\null))))",
+            ),
+            // foo.sld and foo.sls, both define-library: no collision
+            (
+                "r7/c.sld",
+                "(define-library (r7 c) (export c) (import (scheme base)) (begin (define c 'from-sld)))",
+            ),
+            (
+                "r7/c.sls",
+                "(define-library (r7 c2) (export c2) (import (scheme base)) (begin (define c2 'from-sls)))",
+            ),
+        ],
+    );
+    r7.deps = &[("r7base", "*")];
+    let shadow = pkg_with(
+        "shadow",
+        &[(
+            "akku/metadata.chezscheme.sls",
+            "(library (akku metadata) (export installed-libraries) (import (rnrs)) (define installed-libraries '()))",
+        )],
+    );
+    let idx = registry(&s, &[base, r7, shadow]);
+    ok(&s.chun(".", &["init", "demo"]));
+    let o = add(&s, "demo", &idx, &["r7fix"]);
+    ok(&o);
+    let e = stderr(&o);
+    for f in ["r7/up.sld", "r7/abs.sld"] {
+        assert!(
+            e.contains(&format!("skipped R7RS library {f}"))
+                && e.contains("include path must stay inside the package"),
+            "{e}"
+        );
+    }
+    assert!(e.contains("skipped R7RS library r7/via.sld"), "{e}");
+    // Nothing from outside the package reached the install tree.
+    let mut stack = vec![s.path("demo/.chun")];
+    while let Some(d) = stack.pop() {
+        for ent in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = ent.path();
+            let md = std::fs::symlink_metadata(&p).unwrap();
+            assert!(
+                !md.file_type().is_symlink(),
+                "symlink unpacked: {}",
+                p.display()
+            );
+            if md.is_dir() {
+                stack.push(p);
+            } else {
+                let body = std::fs::read(&p).unwrap();
+                assert!(
+                    !String::from_utf8_lossy(&body).contains("TOKEN-123"),
+                    "leaked into {}",
+                    p.display()
+                );
+            }
+        }
+    }
+    s.write(
+        "demo/src/main.ss",
+        "(import (rnrs) (r7 dc) (r7 c) (r7 c2))\n(write (list dc c c2))\n",
+    );
+    assert_eq!(
+        ok(&s.chun("demo", &["run"])),
+        r#"(("a|b" c\x7C;d #\nul) from-sld from-sls)"#
+    );
+
+    let o = add(&s, "demo", &idx, &["shadow"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("metadata.chezscheme.sls") && stderr(&o).contains("(akku metadata)"),
+        "{}",
+        stderr(&o)
     );
 }

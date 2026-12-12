@@ -186,7 +186,9 @@
     (let ([root (car rest)])
       (for-each
         (lambda (rel)
-          (guard (c [#t (void)])
+          (guard (c [#t (when (and (error? c) (message-condition? c)
+                                   (equal? (condition-message c) "library name part contains a tab or line break"))
+                          (printf "E\t~a\t~a~%" rel (condition-message c)))])
             (let ([form (let ([f (string-append root "/" rel)])
                           ;; chun-ul5: retry with the R7RS spellings rewritten
                           (guard (c [#t (let ([in (open-input-string
@@ -199,6 +201,7 @@
                    (let ([parts (filter (lambda (x) (or (symbol? x) (string? x)))
                                         (if (pair? (cdr form)) (cadr form) '()))])
                      (unless (null? parts)
+                       (check-name-parts parts) ; chun-3ie: caught below as E
                        (printf "L\t~a~{\t~a~}~%" rel
                                (map (lambda (x) (if (symbol? x) (symbol->string x) x)) parts))))]
                   [(define-library) (printf "R7\t~a~%" rel)])))))
@@ -275,6 +278,8 @@
                         [(#\r) (sym (+ j 2) (cons #\return acc))]
                         [else (sym (+ j 2) (cons e acc))]))]
                    [else (sym (+ j 1) (cons (string-ref s j) acc))]))]
+              ;; chun-3ie: datum comment; not a line comment
+              [(at? i "#;") (display "#;" out) (loop (+ i 2))]
               [(char=? c #\;)
                (let cmt ([j i])
                  (cond
@@ -299,6 +304,26 @@
               [(at? i "#u8(") (display "#vu8(" out) (loop (+ i 4))]
               [else (write-char c out) (loop (+ i 1))]))))
       (get-output-string out)))
+
+  (define (split-path-string s)
+    (let loop ([cs (string->list s)] [cur '()] [acc '()])
+      (cond
+        [(null? cs) (reverse (cons (list->string (reverse cur)) acc))]
+        [(memv (car cs) '(#\/ #\\)) (loop (cdr cs) '() (cons (list->string (reverse cur)) acc))]
+        [else (loop (cdr cs) (cons (car cs) cur) acc)])))
+
+  ;; chun-3ie: name parts travel to the Rust side as tab-separated lines.
+  (define (check-name-parts parts)
+    (for-each
+      (lambda (x)
+        (let ([str (format "~a" x)])
+          (when (exists (lambda (c) (memv c '(#\tab #\newline #\return))) (string->list str))
+            (error 'library "library name part contains a tab or line break" str))))
+      parts))
+
+  (define (one-line str)
+    (list->string (map (lambda (c) (if (memv c '(#\tab #\newline #\return)) #\space c))
+                       (string->list str))))
 
   (define (cyclic? x)
     (let ([open (make-eq-hashtable)] [done (make-eq-hashtable)])
@@ -360,6 +385,10 @@
        `(,(car set) ,(r7-import-set->r6 (cadr set)) ,@(cddr set))]
       [(and (pair? set) (eq? (car set) 'srfi) (pair? (cdr set)) (integer? (cadr set)))
        `(srfi ,(string->symbol (format ":~a" (cadr set))) ,@(cddr set))]
+      ;; chun-3ie: R6RS-style (library <name>) reference
+      [(and (pair? set) (eq? (car set) 'library) (pair? (cdr set)) (null? (cddr set))
+            (list? (cadr set)))
+       `(library ,(r7-name->r6 (cadr set)))]
       [(and (pair? set) (memq (car set) '(for library)))
        `(library ,(r7-name->r6 set))]
       [(list? set) (r7-name->r6 set)]
@@ -371,7 +400,14 @@
     (define imports '())
     (define exports '())
     (define body '())
-    (define (rel-to f) (string-append (path-parent file) "/" f))
+    ;; chun-3ie: an include names a file of this package. Absolute paths and
+    ;; `..` are refused (and chun does not unpack symlinks), so a package
+    ;; cannot pull other files of the machine into its code.
+    (define (rel-to f)
+      (when (or (string=? f "") (path-absolute? f)
+                (member ".." (split-path-string f)))
+        (error 'define-library "include path must stay inside the package" f))
+      (string-append (path-parent file) "/" f))
     (define (decl! d depth)
       (unless (pair? d) (error 'define-library "invalid library declaration" d))
       (case (car d)
@@ -423,12 +459,15 @@
         (lambda (rel)
           (let ([src (string-append root "/" rel)])
             (guard (c [#t (printf "E\t~a\t~a~%" rel
-                                  (call-with-string-output-port
-                                    (lambda (p) (display-condition c p))))])
+                                  (one-line
+                                    (call-with-string-output-port
+                                      (lambda (p) (display-condition c p)))))])
               (let* ([forms (read-r7-forms src #f)]
                      [def (find (lambda (f) (and (pair? f) (eq? (car f) 'define-library))) forms)]
                      [lib (r7-translate def src)]
-                     [out (string-append outroot "/" (path-root rel) ".sls")])
+                     ;; chun-3ie: rel + .sls, so foo.sld and foo.sls never collide
+                     [out (string-append outroot "/" rel ".sls")])
+                (check-name-parts (cadr lib))
                 (mkdir-p (path-parent out))
                 (when (file-exists? out) (delete-file out))
                 (call-with-output-file out

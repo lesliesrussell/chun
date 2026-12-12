@@ -352,7 +352,8 @@ with a regression test:
 - Trusted key: `third_party/akku/akku-archive-2026.gpg`, copied from Akku 1.2.0's
   `keys.d` and pinned in chun (primary `8C52254751D42D9FE0529C296DDF761DFE42A1C3`,
   signing subkey `E5CB3DB1409E98F7619AE595392BBB674C2A7252`; a unit test checks
-  the fingerprint). The live index carries two signatures: one by the 2026
+  the fingerprint). A subkey counts only if its binding signature grants the
+  signing flag (an authentication- or encryption-only subkey does not). The live index carries two signatures: one by the 2026
   subkey, which verifies, and one by an older key `4A3D6149…DB68` that chun
   does not have.
 - **No opt-out.** An index that is unsigned, badly signed or signed by an
@@ -371,7 +372,10 @@ with a regression test:
   (marked TEST ONLY). The real RSA path is exercised by `just test-network`
   against the live archive. Covered: untrusted signer, tampered index (with
   the genuine signature moved to the new hash), missing signature, default
-  key rejecting a foreign signature, unreadable key file.
+  key rejecting a foreign signature, unreadable key file. Also covered
+  offline: a key whose signing is done by a subkey, as Akku's is; an
+  auth-only subkey's signature rejected; a signature file whose first
+  signature is unknown and whose second is good.
 - **[open]** No key-expiry or revocation checking (the pinned key expires
   2037-10-01). When Akku rotates keys, chun needs a release with the new key.
 
@@ -411,6 +415,14 @@ of the Akku index: 290 snow-fort packages, all depending on `akku-r7rs`.
   
   Converted files are pretty-printed without `#n=` labels, because the reader
   shares objects such as `""`. Truly cyclic literals are refused.
+- **Includes stay inside the package.** An include path that is absolute or
+  contains `..` is refused, and chun does not unpack symlinks or hard links
+  from archives. So a package cannot pull other files of the machine into
+  its code at install time (and from there into built executables). Tested.
+- Converted output goes to `<rel>.sls`, so `foo.sld` and `foo.sls` never
+  collide. A package file `akku/metadata.*` that would shadow the generated
+  `(akku metadata)` is an error. A library name part containing a tab or line
+  break is refused (it would corrupt the driver-to-chun protocol).
 - **A file that cannot be converted is skipped with a warning naming it**
   (packages ship tests and files for other systems). If that leaves the
   package with no libraries at all, install fails. An R6RS library of the same
@@ -423,7 +435,11 @@ of the Akku index: 290 snow-fort packages, all depending on `akku-r7rs`.
 - **Evidence.**
   - Offline test with a fixture: includes, include-ci, cond-expand, numeric
     names, a `(srfi N)` import, `#u8`, `#\null`, a `|a\|b\x41;|` symbol, a skipped
-    broken file, and a skipped `.chibi.sld`. It runs and builds.
+    broken file, and a skipped `.chibi.sld`. It runs and builds. A second
+    test covers the review fixes: include escapes by `..`, by absolute path
+    and through a symlink; `#;` datum comments; an R6RS-style
+    `(library (name))` import; `.sld`/`.sls` collisions; metadata
+    shadowing.
   - `just test-network` installs `(arvyy mustache)` with the real
     akku-r7rs, laesare and chez-srfi, then runs and builds it.
   - A spot check of 12 snow-fort packages: 6 import cleanly. 4 need SRFIs

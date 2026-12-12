@@ -145,10 +145,19 @@ fn extract(bytes: &[u8], url: &str, dest: &Path) -> Result<(), String> {
         return Err("unsupported archive type (want .tar.xz, .tar.gz/.tgz or .tar)".into());
     };
     fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-    // tar's unpack refuses entries that would escape `dest` (absolute paths, `..`).
-    tar::Archive::new(&tar_bytes[..])
-        .unpack(dest)
-        .map_err(|e| e.to_string())
+    // tar's unpack_in refuses entries that would escape `dest` (absolute
+    // paths, `..`). chun-3ie: links are not unpacked at all, so nothing read
+    // later through the package tree (includes) can lead outside it.
+    let mut ar = tar::Archive::new(&tar_bytes[..]);
+    for entry in ar.entries().map_err(|e| e.to_string())? {
+        let mut entry = entry.map_err(|e| e.to_string())?;
+        let t = entry.header().entry_type();
+        if t.is_symlink() || t.is_hard_link() {
+            continue;
+        }
+        entry.unpack_in(dest).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
@@ -221,7 +230,7 @@ fn place(
         .iter()
         .filter(|f| f.ends_with(".sls") || f.ends_with(".sld"))
         .collect();
-    let (libs, r7) = scan(dir, &candidates)?;
+    let (libs, r7) = scan(p, dir, &candidates)?;
     let ours_tag = |rel: &str| {
         split_lib_path(rel)
             .1
@@ -357,10 +366,18 @@ fn write_metadata(
     owners: &BTreeMap<PathBuf, (String, bool)>,
 ) -> Result<(), String> {
     let target = lib.join("akku").join("metadata.sls");
-    if let Some((owner, _)) = owners.get(&target) {
+    // chun-3ie: any akku/metadata.* (e.g. .chezscheme.sls, which Chez would
+    // prefer) from a package would shadow or replace the generated library.
+    let shadow = owners.iter().find(|(path, _)| {
+        path.parent() == Some(lib.join("akku").as_path())
+            && path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("metadata."))
+    });
+    if let Some((path, (owner, _))) = shadow {
         return Err(format!(
-            "package `{owner}` provides {}, which chun generates\n  hint: remove `{owner}` from chun.toml",
-            target.display()
+            "package `{owner}` provides {}, which would replace the (akku metadata) library chun generates\n  hint: remove `{owner}` from chun.toml",
+            path.display()
         ));
     }
     names.sort();
@@ -412,12 +429,8 @@ fn translate(p: &Locked, dir: &Path, rels: &[&String]) -> Result<Vec<Lib>, Strin
             let f: Vec<&str> = line.split('\t').collect();
             match f.as_slice() {
                 ["R", rel, orig, name @ ..] if !name.is_empty() => {
-                    let (parts, tag) = split_lib_path(rel);
-                    let mut out_rel = parts.join("/");
-                    if tag.as_deref() == Some("chezscheme") {
-                        out_rel.push_str(".chezscheme");
-                    }
-                    out_rel.push_str(".sls");
+                    let (_, tag) = split_lib_path(rel);
+                    let out_rel = format!("{rel}.sls"); // chun-3ie: as the driver writes it
                     libs.push(Lib {
                         rel: out_rel,
                         name: name.iter().map(|s| s.to_string()).collect(),
@@ -500,7 +513,7 @@ fn copy(
 
 /// Asks Chez to read each candidate's first form. Returns R6RS libraries and
 /// the R7RS `define-library` files.
-fn scan(dir: &Path, rels: &[&String]) -> Result<(Vec<Lib>, Vec<String>), String> {
+fn scan(p: &Locked, dir: &Path, rels: &[&String]) -> Result<(Vec<Lib>, Vec<String>), String> {
     if rels.is_empty() {
         return Ok((vec![], vec![]));
     }
@@ -532,6 +545,13 @@ fn scan(dir: &Path, rels: &[&String]) -> Result<(Vec<Lib>, Vec<String>), String>
                     r7_name: None,
                 }),
                 ["R7", rel] => r7.push(rel.to_string()),
+                // chun-3ie
+                ["E", rel, msg @ ..] => eprintln!(
+                    "warning: {}@{}: skipped {rel}: {}",
+                    p.name,
+                    p.version,
+                    msg.join(" ")
+                ),
                 _ => {}
             }
         }
