@@ -17,6 +17,13 @@ pub struct Extra {
     pub license: &'static str,
 }
 
+// chun-7ml: Linux (musl) builds link musl's C library statically.
+pub const MUSL: Extra = Extra {
+    summary: "The musl C library (MIT), linked in statically so the executable runs on any Linux distribution.",
+    title: "musl C library (MIT)",
+    license: include_str!("../third_party/musl/COPYRIGHT"),
+};
+
 pub fn render(exe_name: &str, extras: &[Extra]) -> String {
     let rule = "=".repeat(76);
     let mut s = format!(

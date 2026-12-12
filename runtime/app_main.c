@@ -2,7 +2,9 @@
  * main() for executables produced by `chun build`. Generated programs link
  * this with blobs.S (the embedded boot files and app) and the Chez kernel.
  */
-#include <string.h>
+/* chun-7ml: no system headers (scheme.h includes none either), so on Linux
+ * this compiles with any distro's cc and links against the musl libc.a that
+ * chun ships, giving a fully static executable. */
 #include "scheme.h"
 
 #define BLOB(n) extern const unsigned char n[], n##_end[];
@@ -18,7 +20,7 @@ static const char *exe_name = "app";
 static ptr chun_app_bytes(void) {
   iptr n = chun_app_end - chun_app;
   ptr bv = Smake_bytevector(n, 0);
-  memcpy(Sbytevector_data(bv), chun_app, n);
+  __builtin_memcpy(Sbytevector_data(bv), chun_app, n);
   return bv;
 }
 
@@ -38,13 +40,13 @@ static void reg(const char *name, const unsigned char *start, const unsigned cha
 
 int main(int argc, const char *argv[]) {
   exe_name = argv[0];
-  Sscheme_init(NULL);
+  Sscheme_init((void (*)(void))0);
   reg("petite", chun_petite, chun_petite_end);
 #ifndef CHUN_PETITE
   reg("scheme", chun_scheme, chun_scheme_end);
 #endif
   reg("launcher", chun_launcher, chun_launcher_end);
-  Sbuild_heap(NULL, register_symbols);
+  Sbuild_heap((const char *)0, register_symbols);
   int status = Sscheme_start(argc, argv);
   Sscheme_deinit();
   return status;

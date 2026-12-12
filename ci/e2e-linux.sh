@@ -1,40 +1,72 @@
 #!/usr/bin/env bash
-# chun-il6
-# The brief's "done" check, automated:
-#   1. build chun for Linux in the builder image;
-#   2. in a clean container with ONLY the chun binary and a C toolchain
-#      (gcc + libc6-dev; no Chez, no Rust), run
-#      `chun init demo && cd demo && chun run && chun test && chun build`;
-#   3. run the resulting executable in a bare debian:trixie-slim (no compiler,
-#      no Chez).
+# chun-il6, chun-7ml
+# The brief's "done" check, automated, for fully static Linux binaries:
+#   1. build chun in the musl builder image, and check it is static;
+#   2. in clean containers with ONLY the chun binary and a C compiler (no Chez,
+#      no Rust): one glibc distro (Debian, gcc + libc6-dev) and one musl distro
+#      (Alpine, gcc + musl-dev), run
+#      `chun init demo && cd demo && chun run && chun test && chun build`,
+#      and check the executable is static;
+#   3. run the executables in an empty image (FROM scratch: no libc, no shell),
+#      in bare Alpine and in bare Debian; run chun itself in scratch too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ENGINE=${ENGINE:-podman}
-BUILDER=${CHUN_BUILDER_IMAGE:-chun-builder:latest}
-CC_IMAGE=chun-e2e-cc:latest
+BUILDER=${CHUN_BUILDER_IMAGE:-chun-musl-builder:latest}
 STEPS=${CHUN_E2E_STEPS:-"run test build"}
 out=$(mktemp -d); trap '/bin/rm -rf "$out"' EXIT
 
+# Fails unless $1 (inside the container) is a static ELF: no program
+# interpreter, no shared-library dependencies.
+static_check='is_static() { test -s "$1" || { echo "$1 is missing"; exit 1; }; if readelf -lW "$1" | grep -q "INTERP" || readelf -dW "$1" | grep -q "(NEEDED)"; then echo "$1 is not static"; readelf -dW "$1" | grep NEEDED || true; exit 1; fi; echo "$1: static"; }'
+
 echo "==> building chun in $BUILDER"
-$ENGINE volume create chun-cargo-target >/dev/null 2>&1 || true
-$ENGINE run --rm -v "$PWD":/src:ro -v chun-cargo-target:/target -v "$out":/out "$BUILDER" bash -euo pipefail -c \
-  'cd /src && CARGO_TARGET_DIR=/target cargo build --release -q && cp /target/release/chun /out/chun'
+$ENGINE volume create chun-cargo-target-musl >/dev/null 2>&1 || true
+$ENGINE run --rm -v "$PWD":/src:ro -v chun-cargo-target-musl:/target -v "$out":/out "$BUILDER" bash -euo pipefail -c "
+  $static_check
+  cd /src
+  CARGO_TARGET_DIR=/target cargo build --release -q
+  cp /target/release/chun /out/chun
+  is_static /out/chun"
 
-echo "==> clean C-toolchain image"
-printf 'FROM docker.io/library/debian:trixie-slim\nRUN apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev >/dev/null && rm -rf /var/lib/apt/lists/*\n' \
-  | $ENGINE build -q -t "$CC_IMAGE" - >/dev/null
+cc_image() { # name, base image, install command
+    printf 'FROM %s\nRUN %s\n' "$2" "$3" | $ENGINE build -q -t "$1" - >/dev/null
+}
+cc_image chun-e2e-cc:latest docker.io/library/debian:trixie-slim \
+    'apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev binutils >/dev/null && rm -rf /var/lib/apt/lists/*'
+cc_image chun-e2e-cc-alpine:latest docker.io/library/alpine:3.22 \
+    'apk add --no-cache bash gcc musl-dev binutils >/dev/null'
 
-echo "==> init/run/test/build in clean container"
-$ENGINE run --rm -v "$out":/out -e STEPS="$STEPS" "$CC_IMAGE" bash -euo pipefail -c '
-  install -m755 /out/chun /usr/local/bin/chun
-  if command -v scheme || command -v chez || command -v cargo; then echo "image not clean"; exit 1; fi
-  cd /tmp && chun init demo && cd demo
-  for s in $STEPS; do echo "--- chun $s"; chun $s; done
-  cp build/demo /out/demo'
+for img in chun-e2e-cc chun-e2e-cc-alpine; do
+    echo "==> init/run/test/build in clean $img"
+    $ENGINE run --rm -v "$out":/out -e STEPS="$STEPS" "$img:latest" bash -euo pipefail -c "
+      $static_check
+      install -m755 /out/chun /usr/local/bin/chun
+      if command -v scheme || command -v chez || command -v cargo; then echo 'image not clean'; exit 1; fi
+      cd /tmp
+      chun init demo
+      cd demo
+      for s in \$STEPS; do echo \"--- chun \$s\"; chun \$s; done
+      is_static build/demo
+      test -s build/demo.NOTICE
+      grep -q 'musl C library' build/demo.NOTICE
+      cp build/demo /out/demo-$img"
+done
 
-echo "==> run the built executable in a bare container"
-$ENGINE run --rm -v "$out/demo":/demo:ro docker.io/library/debian:trixie-slim bash -euo pipefail -c '
-  if command -v cc || command -v scheme; then echo "image not bare"; exit 1; fi
-  got=$(/demo Linux); echo "$got"
-  [ "$got" = "Hello, Linux!" ]'
+echo "==> run the executables where there is nothing else"
+printf 'FROM scratch\nCOPY demo-chun-e2e-cc demo-chun-e2e-cc-alpine chun /\n' > "$out/Containerfile"
+$ENGINE build -q -t chun-e2e-scratch:latest "$out" >/dev/null
+for d in demo-chun-e2e-cc demo-chun-e2e-cc-alpine; do
+    got=$($ENGINE run --rm chun-e2e-scratch:latest "/$d" Linux)
+    echo "scratch: $d -> $got"
+    [ "$got" = "Hello, Linux!" ]
+done
+$ENGINE run --rm chun-e2e-scratch:latest /chun --version
+for base in docker.io/library/alpine:3.22 docker.io/library/debian:trixie-slim; do
+    for d in demo-chun-e2e-cc demo-chun-e2e-cc-alpine; do
+        got=$($ENGINE run --rm -v "$out/$d":/demo:ro "$base" /demo Linux)
+        echo "$base: $d -> $got"
+        [ "$got" = "Hello, Linux!" ]
+    done
+done
 echo "PASS: e2e-linux"

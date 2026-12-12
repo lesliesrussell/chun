@@ -64,13 +64,20 @@ spike-test:
 spike-test-linux:
     spike/test-linux.sh
 
-# chun-il6
-# Build the Linux builder image (pinned Chez 10.4.1 + Rust)
+# chun-il6, chun-7ml
+# Build the Linux builder image (Alpine/musl, pinned Chez 10.4.1 + Rust)
 [group('verify')]
 builder-image:
-    podman build -t chun-builder:latest -f ci/builder.Containerfile ci
+    podman build -t chun-musl-builder:latest -f ci/musl-builder.Containerfile ci
 
-# The brief's done-check: clean container init/run/test/build, then run the output bare
+# chun-7ml
+# Run chun's own test suite on Linux, in the musl builder image
+[group('verify')]
+test-linux:
+    podman volume create chun-cargo-target-musl >/dev/null 2>&1 || true
+    podman run --rm -v "{{ justfile_directory() }}":/src:ro -v chun-cargo-target-musl:/target chun-musl-builder:latest bash -euo pipefail -c 'cd /src && CARGO_TARGET_DIR=/target cargo test -q'
+
+# The brief's done-check, static binaries: clean glibc and musl distros, then run the output in scratch
 [group('verify')]
 e2e-linux:
     ci/e2e-linux.sh

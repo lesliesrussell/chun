@@ -48,7 +48,28 @@ static TOOLCHAIN: &[(&str, &[u8])] = &[
         "app_main.c",
         include_bytes!(concat!(env!("OUT_DIR"), "/app_main.c")),
     ),
+    // chun-7ml: musl libc and start files (empty and unused off musl).
+    (
+        "musl-libc.a",
+        include_bytes!(concat!(env!("OUT_DIR"), "/musl-libc.a")),
+    ),
+    (
+        "musl-crt1.o",
+        include_bytes!(concat!(env!("OUT_DIR"), "/musl-crt1.o")),
+    ),
+    (
+        "musl-crti.o",
+        include_bytes!(concat!(env!("OUT_DIR"), "/musl-crti.o")),
+    ),
+    (
+        "musl-crtn.o",
+        include_bytes!(concat!(env!("OUT_DIR"), "/musl-crtn.o")),
+    ),
 ];
+
+/// chun-7ml: Linux builds of chun use musl and produce fully static
+/// executables, which run on any distro.
+const STATIC_MUSL: bool = cfg!(target_env = "musl");
 
 /// System libraries the Chez kernel needs (matches build.rs).
 const SYSLIBS: &[&str] = if cfg!(target_os = "macos") {
@@ -158,17 +179,39 @@ pub fn main(args: &[String]) -> i32 {
     if petite {
         cmd.arg("-DCHUN_PETITE");
     }
-    cmd.arg("-O2")
-        .arg("-I")
-        .arg(&tc)
-        .arg("-o")
-        .arg(&out)
+    cmd.arg("-O2").arg("-I").arg(&tc).arg("-o").arg(&out);
+    if STATIC_MUSL {
+        // chun-7ml: the system cc compiles and links, but against the musl
+        // libc chun ships, never the distro's own C library.
+        let libgcc = compiler_runtime(&cc);
+        cmd.args([
+            "-static",
+            "-nostdlib",
+            "-no-pie",
+            "-fno-pie",
+            "-fno-stack-protector",
+        ])
+        .arg(tc.join("musl-crt1.o"))
+        .arg(tc.join("musl-crti.o"))
         .arg(tc.join("app_main.c"))
         .arg(&blobs)
         .arg(tc.join("libkernel.a"))
         .arg(tc.join("liblz4.a"))
         .arg(tc.join("libz.a"))
-        .args(SYSLIBS);
+        // libc and libgcc refer to each other; a group resolves both ways.
+        .arg("-Wl,--start-group")
+        .arg(tc.join("musl-libc.a"))
+        .arg(libgcc)
+        .arg("-Wl,--end-group")
+        .arg(tc.join("musl-crtn.o"));
+    } else {
+        cmd.arg(tc.join("app_main.c"))
+            .arg(&blobs)
+            .arg(tc.join("libkernel.a"))
+            .arg(tc.join("liblz4.a"))
+            .arg(tc.join("libz.a"))
+            .args(SYSLIBS);
+    }
     let o = match cmd.output() {
         Ok(o) => o,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => fail(
@@ -190,7 +233,15 @@ pub fn main(args: &[String]) -> i32 {
     let notice_path = out.with_file_name(format!("{exe_name}.NOTICE"));
     write_if_changed(
         &notice_path,
-        crate::notice::render(&exe_name, &[]).as_bytes(),
+        crate::notice::render(
+            &exe_name,
+            if STATIC_MUSL {
+                &[crate::notice::MUSL]
+            } else {
+                &[]
+            }, // chun-7ml
+        )
+        .as_bytes(),
     );
     let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
     let shown = out.strip_prefix(&cwd).unwrap_or(&out);
@@ -214,6 +265,34 @@ fn mkdir(d: &Path) {
 
 /// Writes the embedded toolchain to the cache (only files whose content
 /// differs), keyed by chun + Chez version so upgrades never mix files.
+/// chun-7ml: the compiler's own runtime library (libgcc, or compiler-rt for
+/// clang). Static musl links need it for helpers such as 128-bit float ops.
+fn compiler_runtime(cc: &str) -> PathBuf {
+    let o = Command::new(cc).arg("-print-libgcc-file-name").output();
+    let p = match o {
+        Ok(o) => PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => fail(
+            &format!("C compiler `{cc}` not found; `chun build` needs one to link the executable"),
+            Some(
+                "install one (Debian/Ubuntu: `apt-get install gcc`, Alpine: `apk add gcc`), or set CC",
+            ),
+        ),
+        Err(e) => fail(&format!("running `{cc}`: {e}"), None),
+    };
+    if !p.is_file() {
+        fail(
+            &format!(
+                "`{cc} -print-libgcc-file-name` gave {}, which does not exist",
+                p.display()
+            ),
+            Some(
+                "chun links static executables with the compiler's runtime library; install gcc, or clang with compiler-rt",
+            ),
+        );
+    }
+    p
+}
+
 fn ensure_toolchain() -> PathBuf {
     let dir = project::cache_dir().join("toolchain").join(format!(
         "chun{}-chez{}-{}",
@@ -223,7 +302,10 @@ fn ensure_toolchain() -> PathBuf {
     ));
     mkdir(&dir);
     for (name, bytes) in TOOLCHAIN {
-        write_if_changed(&dir.join(name), bytes);
+        if !bytes.is_empty() {
+            // chun-7ml: the musl files are empty off musl
+            write_if_changed(&dir.join(name), bytes);
+        }
     }
     dir
 }

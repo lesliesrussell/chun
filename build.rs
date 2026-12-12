@@ -38,6 +38,23 @@ fn main() {
         let p = f.unwrap().path();
         stage(&p, &out.join(p.file_name().unwrap()));
     }
+    // chun-7ml: on musl, chun ships musl's static libc and start files so
+    // `chun build` outputs are fully static on any distro.
+    if env::var("CARGO_CFG_TARGET_ENV").unwrap() == "musl" {
+        // Staged as musl-*: a file named libc.a in OUT_DIR (a link search
+        // directory) would be picked up for -lc.
+        for f in ["libc.a", "crt1.o", "crti.o", "crtn.o"] {
+            stage(&find_musl_file(f), &out.join(format!("musl-{f}")));
+        }
+    } else {
+        // Keep include_bytes! paths valid; these are never used off musl.
+        for f in ["libc.a", "crt1.o", "crti.o", "crtn.o"] {
+            let _ = fs::remove_file(out.join(f)); // left by an earlier build
+            let p = out.join(format!("musl-{f}"));
+            let _ = fs::remove_file(&p);
+            fs::write(p, b"").unwrap();
+        }
+    }
     compile_runtime(&chez, &out);
     // chun-il6: start-up boot file for `chun build` outputs.
     let launcher = out.join("launcher.boot");
@@ -68,6 +85,19 @@ fn main() {
     for l in ["kernel", "lz4", "z"] {
         println!("cargo:rustc-link-lib=static={l}");
     }
+    if env::var("CARGO_CFG_TARGET_ENV").unwrap() == "musl" {
+        // chun-7ml: a static musl binary. libm/libdl/libpthread/librt are all
+        // part of musl's libc; libgcc supplies helpers the Chez kernel uses
+        // (e.g. __clear_cache on aarch64) that Rust's self-contained musl link
+        // leaves out.
+        let libgcc = cc_path("-print-libgcc-file-name");
+        println!(
+            "cargo:rustc-link-search=native={}",
+            libgcc.parent().unwrap().display()
+        );
+        println!("cargo:rustc-link-lib=static=gcc");
+        return;
+    }
     let sys: &[&str] = if os == "macos" {
         &["iconv", "ncurses"]
     } else {
@@ -76,6 +106,45 @@ fn main() {
     for l in sys {
         println!("cargo:rustc-link-lib=dylib={l}");
     }
+}
+
+/// chun-7ml: a file of the musl C library, from $CHUN_MUSL_LIB or as the C
+/// compiler reports it (`cc -print-file-name=libc.a`).
+fn find_musl_file(f: &str) -> PathBuf {
+    println!("cargo:rerun-if-env-changed=CHUN_MUSL_LIB");
+    if let Ok(d) = env::var("CHUN_MUSL_LIB") {
+        let p = PathBuf::from(d).join(f);
+        if p.is_file() {
+            return p;
+        }
+        die(&format!("CHUN_MUSL_LIB has no {f}"));
+    }
+    // Asking the compiler is only right on a musl host: cross-building from a
+    // glibc host it would report glibc's libc.a, silently linking glibc.
+    if env::var("HOST").ok() != env::var("TARGET").ok() {
+        die(&format!(
+            "cross-compiling to {}: set CHUN_MUSL_LIB to the directory holding musl's {f}",
+            env::var("TARGET").unwrap_or_default()
+        ));
+    }
+    cc_path(&format!("-print-file-name={f}"))
+}
+
+/// chun-7ml: a path the C compiler reports for `flag`; it must exist.
+fn cc_path(flag: &str) -> PathBuf {
+    let cc = env::var("CC").unwrap_or_else(|_| "cc".into());
+    let o = Command::new(&cc)
+        .arg(flag)
+        .output()
+        .unwrap_or_else(|e| die(&format!("running {cc}: {e}")));
+    let p = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    if p.is_absolute() && p.is_file() {
+        return p;
+    }
+    die(&format!(
+        "`{cc} {flag}` gave {}, which does not exist",
+        p.display()
+    ))
 }
 
 /// Copies a file, replacing a previous (possibly read-only) copy.

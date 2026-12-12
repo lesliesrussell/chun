@@ -69,10 +69,9 @@ container, the binary runs in a bare `debian:trixie-slim` (no `cc`, no
   ncurses/tinfo (often missing from minimal images). The cost: no expression
   editor in a Linux REPL. The macOS build uses Homebrew's 10.4.1, which links
   the system `libncurses` that every Mac has.
-- Executables are dynamically linked against glibc. They run on systems with the
-  same or newer glibc than the build machine. Fully static (musl) output is
-  possible later; it is not needed for v1. **[open]** Do you want musl-static
-  outputs for "runs on any Linux"?
+- Linux executables are fully static (musl). See D15: owner decision
+  2026-12-12, "they should run in any distro". (The spike's original glibc
+  build is kept in `spike/` as the record of the spike.)
 
 ## D2. CLI language: Rust [decided]
 
@@ -182,11 +181,8 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
   under `chun run` (`tests/build.rs::build_is_whole_program`).
 - A missing C compiler is reported with an install hint (and `CC` override),
   not a raw spawn error.
-- Linux check: `ci/e2e-linux.sh` builds chun in `ci/builder.Containerfile`,
-  then runs `chun init demo && cd demo && chun run && chun build` in a
-  `debian:trixie-slim` that has only `gcc libc6-dev` installed, and runs the output
-  in a bare `debian:trixie-slim`. Passing as of this slice (the `chun test` step
-  is added with the test slice).
+- Linux check: `ci/e2e-linux.sh`. It now covers static binaries; see D15
+  for what it checks.
 
 ## D9. `chun test` [decided, open questions noted]
 
@@ -337,7 +333,8 @@ with a regression test:
   their license through `notice::Extra`.
 - Copyright line: "The chun authors". **[open]** Change it if you want a
   named holder.
-- **[open]** Binary releases of **chun itself** also contain 101 Rust crates
+- **[open]** Binary releases of **chun itself** (static on Linux, so they
+  also contain musl, MIT) also contain 101 Rust crates
   (all permissive: MIT, Apache-2.0, ISC, BSD-3-Clause, Zlib, Unicode-3.0,
   CDLA-Permissive-2.0), so a release must ship their notices. Recommended:
   generate `THIRD-PARTY-LICENSES` with `cargo about` in the release recipe. Not
@@ -433,3 +430,44 @@ of the Akku index: 290 snow-fort packages, all depending on `akku-r7rs`.
     that chez-srfi does not provide (95, 112, 180) or a library missing from
     the package's declared dependencies. 2 define names they also import (an
     R6RS error, accepted by chibi). None of the failures was in conversion.
+
+## D15. Static Linux binaries [decided]
+
+Owner decision (2026-12-12): "they should run in any distro".
+
+- **chun for Linux is built on Alpine** (`ci/musl-builder.Containerfile`):
+  - Chez 10.4.1 built from the upstream release against musl 1.2.5;
+  - Rust's musl target, which links statically by default;
+  - so `chun` itself is one static ELF.
+  
+  The Debian/glibc builder is removed.
+- **`chun build` outputs are static too.** chun ships musl's `libc.a`,
+  `crt1.o`, `crti.o` and `crtn.o` in its embedded toolchain (≈2.5 MB). It
+  links with the machine's own `cc`:
+  
+  `cc -static -nostdlib -no-pie crt1.o crti.o app_main.c blobs.S libkernel.a liblz4.a libz.a libc.a $(cc -print-libgcc-file-name) crtn.o`
+  
+  The distro's C library is never used, so a Debian, Fedora or Alpine
+  machine with any C compiler produces the same kind of binary. This works
+  because `app_main.c` includes no system headers (and `scheme.h` includes
+  none). The compiler's runtime library (libgcc, or compiler-rt) supplies
+  helpers such as aarch64 128-bit float operations used by musl's printf.
+  Linking it is covered by the GCC Runtime Library Exception, with no
+  conditions on the output. Missing compiler runtime: a clear error with a hint.
+- **Licensing:** the per-build NOTICE gains musl's COPYRIGHT (MIT, verbatim
+  from the 1.2.5 release; `third_party/musl/`) on Linux builds (D12).
+- **macOS stays dynamic** against libSystem: Apple supports no static
+  libc, and libSystem is on every Mac. Outputs need macOS 11+ (Homebrew Chez's
+  deployment target). **[open]** Pin `-mmacosx-version-min` if you need older
+  macOS.
+- **Evidence** (`just e2e-linux`, arm64):
+  - chun is built in the musl builder and checked static (no `INTERP`, no
+    `NEEDED`).
+  - `chun init/run/test/build` runs in two clean images that have only a C
+    compiler: Debian (glibc gcc) and Alpine (musl gcc). Both outputs are
+    static and their NOTICE names musl.
+  - Both outputs, and `chun --version`, run in an image built `FROM scratch`
+    (no libc, no shell at all), in bare Alpine and in bare Debian.
+  - `just test-linux` runs chun's whole test suite on Alpine.
+- **[open]** x86_64 Linux is not tested here (arm64 Mac host). The same
+  builder works there, but needs an x86_64 machine or CI.
