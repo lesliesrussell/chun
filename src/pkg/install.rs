@@ -46,6 +46,10 @@ struct Lib {
     rel: String,         // path inside the package
     name: Vec<String>,   // library name components
     chez_specific: bool, // name.chezscheme.sls
+    // chun-ul5: where the file to install lives (the package, or the R7RS
+    // conversion output) and, for converted R7RS libraries, the original name.
+    src: PathBuf,
+    r7_name: Option<String>,
 }
 
 pub fn install(state: &Path, cache: &Path, pkgs: &[Locked]) -> Result<(), String> {
@@ -58,13 +62,15 @@ pub fn install(state: &Path, cache: &Path, pkgs: &[Locked]) -> Result<(), String
     mkdir(&new_lib)?;
     // target path -> (package, is library file)
     let mut owners: BTreeMap<PathBuf, (String, bool)> = BTreeMap::new();
+    let mut names: Vec<String> = Vec::new(); // chun-ul5: for (akku metadata)
     for p in pkgs {
         let bytes = archive(cache, p)?;
         let dir = src_root.join(dir_name(p));
         extract(&bytes, &p.url, &dir)
             .map_err(|e| format!("{}: cannot unpack {}: {e}", p.name, p.url))?;
-        place(p, &dir, &new_lib, &mut owners)?;
+        names.extend(place(p, &dir, &new_lib, &mut owners)?);
     }
+    write_metadata(&new_lib, &mut names, &owners)?;
     let lib = deps.join("lib");
     let _ = fs::remove_dir_all(&lib);
     fs::rename(&new_lib, &lib)
@@ -201,12 +207,14 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Places one package; returns the Scheme spelling of every library it
+/// installed (for `(akku metadata)`).
 fn place(
     p: &Locked,
     dir: &Path,
     lib: &Path,
     owners: &mut BTreeMap<PathBuf, (String, bool)>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let mut files = Vec::new();
     walk(dir, dir, &mut files);
     let candidates: Vec<&String> = files
@@ -214,10 +222,19 @@ fn place(
         .filter(|f| f.ends_with(".sls") || f.ends_with(".sld"))
         .collect();
     let (libs, r7) = scan(dir, &candidates)?;
-    let mut ours: Vec<&Lib> = Vec::new();
-    for l in &libs {
-        let (_, tag) = split_lib_path(&l.rel);
-        if tag.as_deref().is_none_or(|t| t == "chezscheme") {
+    let ours_tag = |rel: &str| {
+        split_lib_path(rel)
+            .1
+            .as_deref()
+            .is_none_or(|t| t == "chezscheme")
+    };
+    let mut ours: Vec<&Lib> = libs.iter().filter(|l| ours_tag(&l.rel)).collect();
+    // chun-ul5: R7RS libraries are converted to R6RS (an R6RS library of the
+    // same name in the package wins, as it was written for R6RS systems).
+    let r7_ours: Vec<&String> = r7.iter().filter(|r| ours_tag(r)).collect();
+    let converted = translate(p, dir, &r7_ours)?;
+    for l in &converted {
+        if !ours.iter().any(|o| o.name == l.name) {
             ours.push(l);
         }
     }
@@ -233,23 +250,15 @@ fn place(
         }
     }
     if ours.is_empty() {
-        return Err(if r7 > 0 {
-            format!(
-                "{}@{} provides only R7RS libraries (define-library); chun currently installs R6RS packages\n  \
-                 hint: see DECISIONS.md (R7RS support is an open item)",
-                p.name, p.version
-            )
-        } else {
-            format!(
-                "{}@{} contains no R6RS libraries chun can install",
-                p.name, p.version
-            )
-        });
+        return Err(format!(
+            "{}@{} contains no R6RS or R7RS libraries chun can install",
+            p.name, p.version
+        ));
     }
 
     // 1. Copy the package tree under each prefix its library paths imply.
     let mut trees: BTreeMap<(String, Vec<String>), ()> = BTreeMap::new();
-    for l in &ours {
+    for l in ours.iter().filter(|l| l.r7_name.is_none()) {
         let (parts, _) = split_lib_path(&l.rel);
         let decoded: Vec<String> = parts.iter().map(|x| decode(x)).collect();
         let mut k = 0;
@@ -309,9 +318,125 @@ fn place(
         };
         target.push(format!("{}{ext}", l.name[l.name.len() - 1]));
         inside(lib, &target)?;
-        copy(p, &dir.join(&l.rel), &target, true, owners)?;
+        copy(p, &l.src.join(&l.rel), &target, true, owners)?;
     }
-    Ok(())
+    Ok(ours
+        .iter()
+        .map(|l| l.r7_name.clone().unwrap_or_else(|| scheme_name(&l.name)))
+        .collect())
+}
+
+/// chun-ul5: `(a b c)` written as R6RS identifiers: characters outside the
+/// plain identifier set become `\xHH;` escapes (the file may be read in
+/// `#!r6rs` mode, which has no `|symbol|` syntax).
+fn scheme_name(parts: &[String]) -> String {
+    let sym = |c: &str| -> String {
+        let mut out = String::new();
+        for (i, ch) in c.chars().enumerate() {
+            let plain = ch.is_ascii_alphabetic()
+                || "!$%&*/:<=>?^_~".contains(ch)
+                || (i > 0 && (ch.is_ascii_digit() || "+-.@".contains(ch)));
+            if plain {
+                out.push(ch);
+            } else {
+                out.push_str(&format!("\\x{:X};", ch as u32));
+            }
+        }
+        out
+    };
+    let syms: Vec<String> = parts.iter().map(|c| sym(c)).collect();
+    format!("({})", syms.join(" "))
+}
+
+/// chun-ul5: Akku generates `(akku metadata)` for every install, and the
+/// akku-r7rs runtime imports it. Library-level includes are inlined when chun
+/// converts R7RS libraries, so `installed-assets` is empty.
+fn write_metadata(
+    lib: &Path,
+    names: &mut Vec<String>,
+    owners: &BTreeMap<PathBuf, (String, bool)>,
+) -> Result<(), String> {
+    let target = lib.join("akku").join("metadata.sls");
+    if let Some((owner, _)) = owners.get(&target) {
+        return Err(format!(
+            "package `{owner}` provides {}, which chun generates\n  hint: remove `{owner}` from chun.toml",
+            target.display()
+        ));
+    }
+    names.sort();
+    names.dedup();
+    let text = format!(
+        ";; Generated by chun; do not edit.\n\
+         (library (akku metadata)\n  \
+         (export main-package-name main-package-version installed-libraries installed-assets)\n  \
+         (import (only (rnrs) define quote))\n  \
+         (define main-package-name #f)\n  \
+         (define main-package-version #f)\n  \
+         (define installed-libraries '({}))\n  \
+         (define installed-assets '()))\n",
+        names.join("\n    ")
+    );
+    mkdir(&lib.join("akku"))?;
+    fs::write(&target, text).map_err(|e| format!("cannot write {}: {e}", target.display()))
+}
+
+/// chun-ul5: converts R7RS `define-library` files with the driver. A file
+/// that cannot be converted is skipped with a warning naming it (packages
+/// often carry tests or files for other systems); if that leaves the package
+/// with no libraries at all, `place` fails.
+fn translate(p: &Locked, dir: &Path, rels: &[&String]) -> Result<Vec<Lib>, String> {
+    if rels.is_empty() {
+        return Ok(vec![]);
+    }
+    let file_name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let out_dir = dir.with_file_name(format!("{file_name}~r7"));
+    let _ = fs::remove_dir_all(&out_dir);
+    let exe = std::env::current_exe().map_err(|e| format!("cannot locate chun: {e}"))?;
+    let mut libs = Vec::new();
+    for chunk in rels.chunks(200) {
+        let out = Command::new(&exe)
+            .args(["__driver", "r7-translate", "--"])
+            .arg(dir)
+            .arg(&out_dir)
+            .args(chunk.iter().map(|s| s.as_str()))
+            .output()
+            .map_err(|e| format!("converting R7RS libraries in {}: {e}", dir.display()))?;
+        if !out.status.success() {
+            return Err(format!(
+                "converting R7RS libraries in {} failed:\n{}",
+                dir.display(),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            match f.as_slice() {
+                ["R", rel, orig, name @ ..] if !name.is_empty() => {
+                    let (parts, tag) = split_lib_path(rel);
+                    let mut out_rel = parts.join("/");
+                    if tag.as_deref() == Some("chezscheme") {
+                        out_rel.push_str(".chezscheme");
+                    }
+                    out_rel.push_str(".sls");
+                    libs.push(Lib {
+                        rel: out_rel,
+                        name: name.iter().map(|s| s.to_string()).collect(),
+                        chez_specific: tag.is_some(),
+                        src: out_dir.clone(),
+                        r7_name: Some(orig.to_string()),
+                    })
+                }
+                ["E", rel, msg @ ..] => eprintln!(
+                    "warning: {}@{}: skipped R7RS library {rel}: {}",
+                    p.name,
+                    p.version,
+                    msg.join(" ")
+                ),
+                _ => {}
+            }
+        }
+    }
+    Ok(libs)
 }
 
 /// chun-icx: a library-name component usable as one path segment.
@@ -374,14 +499,14 @@ fn copy(
 }
 
 /// Asks Chez to read each candidate's first form. Returns R6RS libraries and
-/// the number of R7RS `define-library` files.
-fn scan(dir: &Path, rels: &[&String]) -> Result<(Vec<Lib>, usize), String> {
+/// the R7RS `define-library` files.
+fn scan(dir: &Path, rels: &[&String]) -> Result<(Vec<Lib>, Vec<String>), String> {
     if rels.is_empty() {
-        return Ok((vec![], 0));
+        return Ok((vec![], vec![]));
     }
     let exe = std::env::current_exe().map_err(|e| format!("cannot locate chun: {e}"))?;
     let mut libs = Vec::new();
-    let mut r7 = 0;
+    let mut r7 = Vec::new();
     for chunk in rels.chunks(500) {
         let out = Command::new(&exe)
             .args(["__driver", "scan-libs", "--"])
@@ -403,8 +528,10 @@ fn scan(dir: &Path, rels: &[&String]) -> Result<(Vec<Lib>, usize), String> {
                     rel: rel.to_string(),
                     name: name.iter().map(|s| s.to_string()).collect(),
                     chez_specific: rel.ends_with(".chezscheme.sls"),
+                    src: dir.to_path_buf(),
+                    r7_name: None,
                 }),
-                ["R7", _] => r7 += 1,
+                ["R7", rel] => r7.push(rel.to_string()),
                 _ => {}
             }
         }
@@ -416,6 +543,13 @@ fn scan(dir: &Path, rels: &[&String]) -> Result<(Vec<Lib>, usize), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scheme_names_are_r6rs_identifiers() {
+        let n = |v: &[&str]| scheme_name(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(n(&["srfi", ":1", "lists"]), "(srfi :1 lists)");
+        assert_eq!(n(&["a b", "2x", "-"]), "(a\\x20;b \\x32;x \\x2D;)");
+    }
+
     #[test]
     fn decoding_and_splitting() {
         assert_eq!(decode("%3a1"), ":1");

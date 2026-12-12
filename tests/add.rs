@@ -168,7 +168,6 @@ fn registry(s: &Sandbox, pkgs: &[Pkg]) -> String {
 fn fixture(s: &Sandbox) -> String {
     let beta_util = "#!r6rs\n(library (beta :7 util) (export beta-util) (import (chezscheme) (alpha core))\n  (define (beta-util) (string-append \"beta+\" alpha-version)))";
     let beta_guile = "(library (beta :7 util) (export beta-util) (import (rnrs)) (define (beta-util) \"guile\"))";
-    let gamma = "(define-library (gamma) (export g) (import (scheme base)) (begin (define g 1)))";
     let delta = |v: &'static str| Pkg {
         name: "delta",
         version: v,
@@ -202,7 +201,7 @@ fn fixture(s: &Sandbox) -> String {
             Pkg {
                 name: "gamma",
                 version: "1.0.0",
-                archive: gz(tarball(&[("gamma.sld", gamma)])),
+                archive: gz(tarball(&[("README", "no libraries here")])),
                 ext: "tgz",
                 deps: &[],
                 bad_sum: false,
@@ -380,7 +379,11 @@ fn conflicts_and_bad_packages_fail_loudly_without_side_effects() {
 
     let o = add(&s, "demo", &idx, &["gamma"]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(stderr(&o).contains("only R7RS libraries"), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("contains no R6RS or R7RS libraries"),
+        "{}",
+        stderr(&o)
+    );
 
     let o = add(&s, "demo", &idx, &["badsum"]);
     assert_eq!(o.status.code(), Some(1));
@@ -430,6 +433,25 @@ fn real_akku_chez_srfi() {
     assert_eq!(
         ok(&s.cmd(s.path("demo/build/demo").to_str().unwrap(), ".", &[])),
         "(6 007)"
+    );
+}
+
+// chun-ul5: a real snow-fort R7RS package, through akku-r7rs.
+#[test]
+#[ignore = "needs network"]
+fn real_akku_r7rs_package() {
+    let s = Sandbox::new("realr7");
+    ok(&s.chun(".", &["init", "demo"]));
+    ok(&s.chun("demo", &["add", "(arvyy mustache)@1.0.2"]));
+    s.write(
+        "demo/src/main.ss",
+        "(import (scheme base) (arvyy mustache))\n(execute (compile \"Hi {{n}} {{#xs}}<{{.}}>{{/xs}}\") '((n . \"R7\") (xs . #(\"a\" \"b\"))) (current-output-port))\n",
+    );
+    assert_eq!(ok(&s.chun("demo", &["run"])), "Hi R7 <a><b>");
+    ok(&s.chun("demo", &["build"]));
+    assert_eq!(
+        ok(&s.cmd(s.path("demo/build/demo").to_str().unwrap(), ".", &[])),
+        "Hi R7 <a><b>"
     );
 }
 
@@ -713,4 +735,82 @@ fn index_signature_is_required_and_checked() {
     ]);
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("CHUN_AKKU_KEY"), "{}", stderr(&o));
+}
+
+// chun-ul5
+#[test]
+fn r7rs_packages_are_converted_and_usable() {
+    let s = Sandbox::new("r7");
+    // Stand-ins for akku-r7rs and chez-srfi, so the test runs offline.
+    let base = pkg_with(
+        "r7base",
+        &[
+            (
+                "scheme/base.sls",
+                "(library (scheme base) (export define begin quote lambda string-append bytevector-u8-ref char->integer symbol->string) (import (rnrs)))",
+            ),
+            (
+                "srfi/%3a99.sls",
+                "(library (srfi :99) (export ninety-nine) (import (rnrs)) (define ninety-nine 99))",
+            ),
+        ],
+    );
+    let hello = r#"(define-library (r7 hello)
+  (export greet (rename greet hi) impl bv shout nine nul pipe)
+  (import (scheme base) (srfi 99))
+  (include "hello-impl.scm")
+  (include-ci "upper.scm")
+  (cond-expand
+    (chibi (begin (define impl "chibi")))
+    ((and chezscheme (library (scheme base))) (begin (define impl "chez")))
+    (else (begin (define impl "other"))))
+  (begin (define nine ninety-nine)))"#;
+    let mut r7 = pkg_with(
+        "r7demo",
+        &[
+            ("r7/hello.sld", hello),
+            (
+                "r7/hello-impl.scm",
+                "; #u8( in a comment\n(define (greet n) (string-append \"hi \" n))\n(define bv (bytevector-u8-ref #u8(7 8) 1))\n(define nul (char->integer #\\null))\n(define s \"#u8(\")\n(define pipe (symbol->string '|a\\|b\\x41;|))\n",
+            ),
+            ("r7/upper.scm", "(DEFINE SHOUT (QUOTE x))"),
+            (
+                "r7/v/2.sld",
+                "(define-library (r7 v 2) (export two) (import (scheme base)) (begin (define two 2)))",
+            ),
+            (
+                "r7/v/2.chibi.sld",
+                "(define-library (r7 v 2) (export two) (import (chibi)) (begin (define two 'chibi)))",
+            ),
+            (
+                "r7/broken.sld",
+                "(define-library (r7 broken) (export) (import (scheme base)) (include \"missing.scm\"))",
+            ),
+        ],
+    );
+    r7.deps = &[("r7base", "*")];
+    let idx = registry(&s, &[base, r7]);
+    ok(&s.chun(".", &["init", "demo"]));
+    let o = add(&s, "demo", &idx, &["r7demo"]);
+    ok(&o);
+    assert!(
+        stderr(&o).contains("warning: r7demo@1.0.0: skipped R7RS library r7/broken.sld"),
+        "{}",
+        stderr(&o)
+    );
+    let meta = read(&s, "demo/.chun/deps/lib/akku/metadata.sls");
+    assert!(
+        meta.contains("(r7 hello)") && meta.contains("(r7 v 2)") && meta.contains("(srfi :99)"),
+        "{meta}"
+    );
+    s.write(
+        "demo/src/main.ss",
+        "(import (rnrs) (r7 hello) (r7 v :2))\n(display (list (hi \"x\") impl bv shout nine nul two pipe))\n",
+    );
+    assert_eq!(ok(&s.chun("demo", &["run"])), "(hi x chez 8 x 99 0 2 a|bA)");
+    ok(&s.chun("demo", &["build"]));
+    assert_eq!(
+        ok(&s.cmd(s.path("demo/build/demo").to_str().unwrap(), ".", &[])),
+        "(hi x chez 8 x 99 0 2 a|bA)"
+    );
 }

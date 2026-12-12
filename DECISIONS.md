@@ -253,7 +253,7 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
   unreachable).
 - **Effects are ordered** resolve → download/verify/install → write chun.lock →
   write chun.toml, so a failed add leaves both files untouched (tested for a
-  conflict, a checksum mismatch, an R7RS-only package and an unknown name).
+  conflict, a checksum mismatch, a package with no libraries and an unknown name).
 - **Install layout** (`.chun/deps/lib`, rebuilt from scratch every time, in
   lock order):
   - Chez does **not** decode Akku's `%3a` file names (`srfi/%3a1.sls` is not
@@ -275,9 +275,7 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
   container), `sha2`, `flate2`, `tar`, `lzma-rs`. All pure Rust, so no
   curl/tar/xz/openssl on the machine. Cost: release binary 4.3 MB → 7.4 MB.
 - Index signatures: verified since chun-6gw (owner decision, 2026-12-12); see D13.
-- **[open]** R7RS-only packages (most snow-fort entries) are rejected with a
-  clear message. Supporting them means doing what `akku-r7rs` does
-  (`define-library` → R6RS wrappers).
+- R7RS packages: converted at install time since chun-ul5; see D14.
 - **[open]** No `chun remove`/`chun update` yet. After deleting a dependency
   from chun.toml, `chun install` drops it (and anything only it needed) from
   chun.lock and the tree, offline. Adding or changing a range re-resolves. `CHUN_AKKU_INDEX` overrides the index location
@@ -379,3 +377,59 @@ with a regression test:
   key rejecting a foreign signature, unreadable key file.
 - **[open]** No key-expiry or revocation checking (the pinned key expires
   2037-10-01). When Akku rotates keys, chun needs a release with the new key.
+
+## D14. R7RS packages [decided]
+
+Owner decision (2026-12-12): support R7RS packages. They make up about a third
+of the Akku index: 290 snow-fort packages, all depending on `akku-r7rs`.
+
+- **Same approach as Akku.** Each `define-library` file (`.sld`, plain or
+  `.chezscheme.sld`) is converted to an R6RS `library` at install time, in the
+  driver (`r7-translate`), following Akku's `(akku lib r7rs)`:
+  - Numeric name parts become `:N` (`(r7 v 2)` → `(r7 v :2)`), and
+    `(srfi N ...)` imports become `(srfi :N ...)`.
+  - `(rename a b)` exports are rewritten.
+  - `cond-expand` is decided for Chez with Akku's feature list. `(library X)`
+    is true for R7RS-small, `(rnrs ...)`, `(chezscheme ...)` and `(srfi ...)`.
+  - `begin` bodies are spliced in.
+  
+  The standard libraries (`(scheme base)`, ...) come from the `akku-r7rs`
+  package, which the index already lists as a dependency.
+- **One deliberate difference: library-level `include`, `include-ci` and
+  `include-library-declarations` are inlined** at conversion time, relative to
+  the `.sld` file. Akku instead keeps `(include ...)` and resolves it at
+  expansion time through a global table in `(akku metadata)`. Inlining has no
+  global keyed lookup, nothing to copy, and the same result. chun still
+  generates `(akku metadata)` (akku-r7rs imports it): `installed-libraries` is
+  filled in, and `installed-assets` is empty. **Consequence:** an `(include
+  ...)` used *inside a `begin` body* (rare) fails at expansion with akku-r7rs's
+  "include is missing from (akku metadata)".
+- **Reader.** Chez's reader lacks a few R7RS spellings, so a lexical pre-pass
+  (aware of strings, comments and block comments) rewrites:
+  - `#u8(` → `#vu8(`;
+  - `#\null` and `#\escape` → `#\nul` and `#\esc`;
+  - `|sym|` symbols, including R7RS `\|`, `\x41;`, `\n` and similar escapes,
+    → R6RS identifiers with `\xHH;` escapes. Chez has no `\|` inside `|...|`
+    and reads library files in a mode without `|...|` at all.
+  
+  Converted files are pretty-printed without `#n=` labels, because the reader
+  shares objects such as `""`. Truly cyclic literals are refused.
+- **A file that cannot be converted is skipped with a warning naming it**
+  (packages ship tests and files for other systems). If that leaves the
+  package with no libraries at all, install fails. An R6RS library of the same
+  name in the same package wins over a converted one.
+- **Known limitations, shared with Akku:**
+  - R7RS self-evaluating vector literals (`#(1 2)` unquoted) are a syntax
+    error in Chez.
+  - R7RS projects (`define-library` in chun's own `src/`) are not converted.
+    Only packages are. **[open]** Do you want that for project code too?
+- **Evidence.**
+  - Offline test with a fixture: includes, include-ci, cond-expand, numeric
+    names, a `(srfi N)` import, `#u8`, `#\null`, a `|a\|b\x41;|` symbol, a skipped
+    broken file, and a skipped `.chibi.sld`. It runs and builds.
+  - `just test-network` installs `(arvyy mustache)` with the real
+    akku-r7rs, laesare and chez-srfi, then runs and builds it.
+  - A spot check of 12 snow-fort packages: 6 import cleanly. 4 need SRFIs
+    that chez-srfi does not provide (95, 112, 180) or a library missing from
+    the package's declared dependencies. 2 define names they also import (an
+    R6RS error, accepted by chibi). None of the failures was in conversion.

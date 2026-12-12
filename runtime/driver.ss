@@ -187,7 +187,12 @@
       (for-each
         (lambda (rel)
           (guard (c [#t (void)])
-            (let ([form (call-with-input-file (string-append root "/" rel) read)])
+            (let ([form (let ([f (string-append root "/" rel)])
+                          ;; chun-ul5: retry with the R7RS spellings rewritten
+                          (guard (c [#t (let ([in (open-input-string
+                                                    (r7-text->chez (call-with-input-file f get-string-all)))])
+                                          (read in))])
+                            (call-with-input-file f read)))])
               (when (pair? form)
                 (case (car form)
                   [(library)
@@ -200,12 +205,255 @@
         (cdr rest)))
     (exit 0))
 
+  ;; chun-ul5
+  ;; R7RS define-library -> R6RS library, after Akku's (akku lib r7rs):
+  ;; numeric name parts become :N, (srfi N ...) imports become (srfi :N ...),
+  ;; export renames are rewritten, cond-expand is decided for Chez at install
+  ;; time, and library-level include/include-ci/include-library-declarations
+  ;; are inlined (so no asset bookkeeping is needed for them).
+
+  ;; Chez's reader lacks a few R7RS spellings; rewrite them outside strings,
+  ;; comments and |symbols|.
+  (define (r7-text->chez s)
+    (let ([n (string-length s)] [out (open-output-string)])
+      (define (at? i lit)
+        (let ([m (string-length lit)])
+          (and (<= (+ i m) n) (string-ci=? (substring s i (+ i m)) lit))))
+      (define (delim? i)
+        (or (>= i n) (memv (string-ref s i) '(#\space #\tab #\newline #\return #\( #\) #\" #\; #\'))))
+      (let loop ([i 0])
+        (when (< i n)
+          (let ([c (string-ref s i)])
+            (cond
+              [(char=? c #\")
+               (write-char c out)
+               (let str ([j (+ i 1)])
+                 (cond
+                   [(>= j n) (loop j)]
+                   [(char=? (string-ref s j) #\\)
+                    (write-char #\\ out)
+                    (when (< (+ j 1) n) (write-char (string-ref s (+ j 1)) out))
+                    (str (+ j 2))]
+                   [(char=? (string-ref s j) #\") (write-char #\" out) (loop (+ j 1))]
+                   [else (write-char (string-ref s j) out) (str (+ j 1))]))]
+              [(char=? c #\|)
+               ;; |sym| with R7RS escapes -> an R6RS identifier using \xHH;
+               ;; (Chez has no \| inside |...|, and #!r6rs mode no |...|).
+               (let sym ([j (+ i 1)] [acc '()])
+                 (define (emit chars)
+                   (let ([cs (reverse chars)])
+                     (if (null? cs)
+                         (display "||" out)
+                         (let each ([cs cs] [first? #t])
+                           (unless (null? cs)
+                             (let ([ch (car cs)])
+                               (if (or (char-alphabetic? ch)
+                                       (memv ch (string->list "!$%&*/:<=>?^_~"))
+                                       (and (not first?)
+                                            (or (char-numeric? ch) (memv ch '(#\+ #\- #\. #\@)))))
+                                   (if (< (char->integer ch) 128)
+                                       (write-char ch out)
+                                       (fprintf out "\\x~x;" (char->integer ch)))
+                                   (fprintf out "\\x~x;" (char->integer ch))))
+                             (each (cdr cs) #f))))))
+                 (cond
+                   [(>= j n) (emit acc) (loop j)]
+                   [(char=? (string-ref s j) #\|) (emit acc) (loop (+ j 1))]
+                   [(and (char=? (string-ref s j) #\\) (< (+ j 1) n))
+                    (let ([e (string-ref s (+ j 1))])
+                      (case e
+                        [(#\x #\X)
+                         (let ([semi (let f ([k (+ j 2)]) (cond [(>= k n) #f] [(char=? (string-ref s k) #\;) k] [else (f (+ k 1))]))])
+                           (let ([v (and semi (string->number (substring s (+ j 2) semi) 16))])
+                             (if v
+                                 (sym (+ semi 1) (cons (integer->char v) acc))
+                                 (sym (+ j 2) (cons e acc)))))]
+                        [(#\a) (sym (+ j 2) (cons #\alarm acc))]
+                        [(#\b) (sym (+ j 2) (cons #\backspace acc))]
+                        [(#\t) (sym (+ j 2) (cons #\tab acc))]
+                        [(#\n) (sym (+ j 2) (cons #\newline acc))]
+                        [(#\r) (sym (+ j 2) (cons #\return acc))]
+                        [else (sym (+ j 2) (cons e acc))]))]
+                   [else (sym (+ j 1) (cons (string-ref s j) acc))]))]
+              [(char=? c #\;)
+               (let cmt ([j i])
+                 (cond
+                   [(or (>= j n) (char=? (string-ref s j) #\newline)) (loop j)]
+                   [else (write-char (string-ref s j) out) (cmt (+ j 1))]))]
+              [(at? i "#|")
+               (let blk ([j i] [depth 0])
+                 (cond
+                   [(>= j n) (loop j)]
+                   [(at? j "#|") (display "#|" out) (blk (+ j 2) (+ depth 1))]
+                   [(at? j "|#")
+                    (display "|#" out)
+                    (if (= depth 1) (loop (+ j 2)) (blk (+ j 2) (- depth 1)))]
+                   [else (write-char (string-ref s j) out) (blk (+ j 1) depth)]))]
+              [(and (at? i "#\\null") (delim? (+ i 6))) (display "#\\nul" out) (loop (+ i 6))]
+              [(and (at? i "#\\escape") (delim? (+ i 8))) (display "#\\esc" out) (loop (+ i 8))]
+              [(at? i "#\\")
+               ;; any other character literal, e.g. #\( or #\" or #\;
+               (display "#\\" out)
+               (when (< (+ i 2) n) (write-char (string-ref s (+ i 2)) out))
+               (loop (+ i 3))]
+              [(at? i "#u8(") (display "#vu8(" out) (loop (+ i 4))]
+              [else (write-char c out) (loop (+ i 1))]))))
+      (get-output-string out)))
+
+  (define (cyclic? x)
+    (let ([open (make-eq-hashtable)] [done (make-eq-hashtable)])
+      (let walk ([x x])
+        (cond
+          [(not (or (pair? x) (vector? x))) #f]
+          [(hashtable-ref open x #f) #t]
+          [(hashtable-ref done x #f) #f]
+          [else
+           (hashtable-set! open x #t)
+           (let ([r (if (pair? x)
+                        (or (walk (car x)) (walk (cdr x)))
+                        (exists walk (vector->list x)))])
+             (hashtable-delete! open x)
+             (hashtable-set! done x #t)
+             r)]))))
+
+  (define (read-r7-forms file fold-case?)
+    (let* ([text (call-with-input-file file get-string-all)]
+           [in (open-input-string (r7-text->chez (if (eof-object? text) "" text)))])
+      (parameterize ([case-sensitive (not fold-case?)])
+        (let loop ([acc '()])
+          (let ([x (read in)])
+            (if (eof-object? x) (reverse acc) (loop (cons x acc))))))))
+
+  (define r7-features
+    '(r7rs exact-closed exact-complex ieee-float full-unicode ratios r6rs syntax-case chezscheme))
+
+  (define r7-builtin-libraries
+    '((scheme base) (scheme case-lambda) (scheme char) (scheme complex) (scheme cxr)
+      (scheme eval) (scheme file) (scheme inexact) (scheme lazy) (scheme load)
+      (scheme process-context) (scheme read) (scheme repl) (scheme time) (scheme write)
+      (scheme r5rs) (scheme)))
+
+  (define (r7-library-available? name)
+    (and (list? name) (pair? name)
+         (or (member name r7-builtin-libraries)
+             (memq (car name) '(rnrs chezscheme srfi)))))
+
+  (define (r7-feature? req)
+    (cond
+      [(symbol? req) (and (memq req r7-features) #t)]
+      [(and (pair? req) (eq? (car req) 'library) (pair? (cdr req)))
+       (r7-library-available? (cadr req))]
+      [(and (pair? req) (eq? (car req) 'and)) (for-all r7-feature? (cdr req))]
+      [(and (pair? req) (eq? (car req) 'or)) (exists r7-feature? (cdr req))]
+      [(and (pair? req) (eq? (car req) 'not) (pair? (cdr req))) (not (r7-feature? (cadr req)))]
+      [else #f]))
+
+  (define (r7-name->r6 name)
+    (map (lambda (x) (if (and (integer? x) (exact? x))
+                         (string->symbol (format ":~a" x))
+                         x))
+         name))
+
+  (define (r7-import-set->r6 set)
+    (cond
+      [(and (pair? set) (memq (car set) '(only except prefix rename)) (pair? (cdr set)))
+       `(,(car set) ,(r7-import-set->r6 (cadr set)) ,@(cddr set))]
+      [(and (pair? set) (eq? (car set) 'srfi) (pair? (cdr set)) (integer? (cadr set)))
+       `(srfi ,(string->symbol (format ":~a" (cadr set))) ,@(cddr set))]
+      [(and (pair? set) (memq (car set) '(for library)))
+       `(library ,(r7-name->r6 set))]
+      [(list? set) (r7-name->r6 set)]
+      [else (error 'define-library "invalid import set" set)]))
+
+  ;; Returns the R6RS library form for the define-library form `def`, read
+  ;; from `file`.
+  (define (r7-translate def file)
+    (define imports '())
+    (define exports '())
+    (define body '())
+    (define (rel-to f) (string-append (path-parent file) "/" f))
+    (define (decl! d depth)
+      (unless (pair? d) (error 'define-library "invalid library declaration" d))
+      (case (car d)
+        [(import) (set! imports (append imports (map r7-import-set->r6 (cdr d))))]
+        [(export)
+         (set! exports
+           (append exports
+             (map (lambda (e)
+                    (cond
+                      [(symbol? e) e]
+                      [(and (list? e) (= (length e) 3) (eq? (car e) 'rename))
+                       `(rename (,(cadr e) ,(caddr e)))]
+                      [else (error 'define-library "invalid export spec" e)]))
+                  (cdr d))))]
+        [(begin) (set! body (append body (cdr d)))]
+        [(include include-ci)
+         (for-each
+           (lambda (f)
+             (unless (string? f) (error 'define-library "include wants file names" d))
+             (set! body (append body (read-r7-forms (rel-to f) (eq? (car d) 'include-ci)))))
+           (cdr d))]
+        [(include-library-declarations)
+         (when (> depth 100) (error 'define-library "included declarations nest too deeply" d))
+         (for-each
+           (lambda (f)
+             (unless (string? f) (error 'define-library "include wants file names" d))
+             (for-each (lambda (x) (decl! x (+ depth 1))) (read-r7-forms (rel-to f) #f)))
+           (cdr d))]
+        [(cond-expand)
+         (let loop ([cl (cdr d)])
+           (when (pair? cl)
+             (let ([c (car cl)])
+               (unless (pair? c) (error 'define-library "invalid cond-expand clause" c))
+               (if (or (and (eq? (car c) 'else) (null? (cdr cl))) (r7-feature? (car c)))
+                   (for-each (lambda (x) (decl! x depth)) (cdr c))
+                   (loop (cdr cl))))))]
+        [else (set! body (append body (list d)))]))
+    (unless (and (list? def) (>= (length def) 2) (list? (cadr def)))
+      (error 'define-library "invalid define-library form"))
+    (for-each (lambda (d) (decl! d 0)) (cddr def))
+    `(library ,(r7-name->r6 (cadr def)) (export ,@exports) (import ,@imports) ,@body))
+
+  ;; r7-translate: rest = (root outroot rel ...). Writes outroot/rel (.sls)
+  ;; and prints   R <rel> <original name> <component> ...
+  ;; or           E <rel> <message>        when the file cannot be converted.
+  (define (cmd-r7-translate libs opts rest)
+    (let ([root (car rest)] [outroot (cadr rest)])
+      (for-each
+        (lambda (rel)
+          (let ([src (string-append root "/" rel)])
+            (guard (c [#t (printf "E\t~a\t~a~%" rel
+                                  (call-with-string-output-port
+                                    (lambda (p) (display-condition c p))))])
+              (let* ([forms (read-r7-forms src #f)]
+                     [def (find (lambda (f) (and (pair? f) (eq? (car f) 'define-library))) forms)]
+                     [lib (r7-translate def src)]
+                     [out (string-append outroot "/" (path-root rel) ".sls")])
+                (mkdir-p (path-parent out))
+                (when (file-exists? out) (delete-file out))
+                (call-with-output-file out
+                  (lambda (p)
+                    (display ";; Converted from R7RS by chun; do not edit.\n" p)
+                    ;; No #n= labels: the reader shares objects such as "" and
+                    ;; Chez may read this file in #!r6rs mode. Real cycles
+                    ;; (from #n= in the source) cannot be written that way.
+                    (when (cyclic? lib)
+                      (error 'define-library "cyclic data (#n= labels) is not supported"))
+                    (parameterize ([print-graph #f] [print-radix 10] [print-gensym #t]
+                                   [print-unicode #f])
+                      (pretty-print lib p))))
+                (printf "R\t~a\t~s~{\t~a~}~%" rel (cadr def)
+                        (map (lambda (x) (format "~a" x)) (cadr lib)))))))
+        (cddr rest)))
+    (exit 0))
+
   (define commands
     (list (cons "run" cmd-run)
           (cons "build" cmd-build)
           (cons "test-prepare" cmd-test-prepare)
           (cons "akku-index" cmd-akku-index)
-          (cons "scan-libs" cmd-scan-libs)))
+          (cons "scan-libs" cmd-scan-libs)
+          (cons "r7-translate" cmd-r7-translate))) ; chun-ul5
 
   (scheme-start
     (lambda args
