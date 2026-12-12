@@ -171,9 +171,12 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
 - Defaults: `--optimize-level 2` (safe); `3` is allowed but documented as
   unsafe. `generate-inspector-information #f` for smaller output. Output is
   `build/<name>` (gitignored by `chun init`) or `-o PATH`.
-- Both `petite.boot` and `scheme.boot` are embedded, so `eval`/`compile` behave
-  as under `chun run`. Cost: ≈1.1 MB of a ≈4.0 MB demo binary. **[open]** Do you
-  want a `--petite` option (smaller binaries, interpreter-only `eval`)?
+- Both `petite.boot` and `scheme.boot` are embedded by default, so
+  `eval`/`compile` behave as under `chun run`. **`--petite`** (owner decision,
+  2026-12-12) embeds only `petite.boot` with a launcher boot that depends only on
+  petite: the demo goes from 4.0 to 2.9 MB, `eval` uses the interpreter, and
+  compiler entry points raise "compile package is not loaded" (tested). Code
+  is still whole-program compiled at build time by chun's own compiler.
 - Testable proof of whole-program mode: a library that is statically imported
   is not reachable through `(environment '(lib))` in the built binary, but is
   under `chun run` (`tests/build.rs::build_is_whole_program`).

@@ -162,3 +162,38 @@ fn build_writes_license_notice_beside_executable() {
     ok(&s.chun("demo", &["build", "-o", "dist/tool"]));
     assert!(s.path("demo/dist/tool.NOTICE").is_file());
 }
+
+// chun-05e
+#[test]
+fn petite_build_is_smaller_has_no_compiler_and_still_evals() {
+    let s = Sandbox::new("petite");
+    ok(&s.chun(".", &["init", "demo"]));
+    s.write(
+        "demo/src/main.ss",
+        r#"(import (chezscheme) (demo greet))
+(display (greet "p"))
+(display (eval '(* 6 7)))
+(display (guard (e [#t (condition-message e)]) (compile '(lambda (x) x)) (compile-file "missing.ss") "compiler"))
+"#,
+    );
+    ok(&s.chun("demo", &["build", "-o", "build/full"]));
+    ok(&s.chun("demo", &["build", "--petite", "-o", "build/small"]));
+    let full = s.path("demo/build/full");
+    let small = s.path("demo/build/small");
+    let o = ok(&s.cmd(small.to_str().unwrap(), ".", &[]));
+    assert_eq!(o, "Hello, p!42compile package is not loaded");
+    let o = ok(&s.cmd(full.to_str().unwrap(), ".", &[]));
+    assert!(
+        o.starts_with("Hello, p!42") && !o.contains("not loaded"),
+        "{o}"
+    );
+    let size = |p: &std::path::Path| std::fs::metadata(p).unwrap().len();
+    assert!(
+        size(&full) - size(&small) > 800_000,
+        "petite saved only {} bytes",
+        size(&full) - size(&small)
+    );
+    if let Some(o) = no_chez_sandbox(&small, &s.dir, &[], &s.dir) {
+        assert_eq!(ok(&o), "Hello, p!42compile package is not loaded");
+    }
+}

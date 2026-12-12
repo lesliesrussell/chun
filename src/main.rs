@@ -22,6 +22,7 @@ Commands:
   init [dir]            Create a new project (in dir, or the current directory)
   run [file] [args...]  Run a program (default: the manifest's entry)
   build [-o PATH]       Build a self-contained executable (default: build/<name>)
+                        [--petite] [--optimize-level 0-3]
   add <pkg>[@range]...  Add packages from the Akku index (writes chun.lock)
   install               Install dependencies (from chun.lock when it is current)
   test [FILTER...]      Run *.test.ss files in parallel [--json] [-j N] [--timeout S] [-v]

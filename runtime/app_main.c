@@ -7,7 +7,9 @@
 
 #define BLOB(n) extern const unsigned char n[], n##_end[];
 BLOB(chun_petite)
+#ifndef CHUN_PETITE /* chun-05e: --petite builds embed no compiler */
 BLOB(chun_scheme)
+#endif
 BLOB(chun_launcher)
 BLOB(chun_app)
 
@@ -38,7 +40,9 @@ int main(int argc, const char *argv[]) {
   exe_name = argv[0];
   Sscheme_init(NULL);
   reg("petite", chun_petite, chun_petite_end);
+#ifndef CHUN_PETITE
   reg("scheme", chun_scheme, chun_scheme_end);
+#endif
   reg("launcher", chun_launcher, chun_launcher_end);
   Sbuild_heap(NULL, register_symbols);
   int status = Sscheme_start(argc, argv);

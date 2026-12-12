@@ -41,6 +41,10 @@ static TOOLCHAIN: &[(&str, &[u8])] = &[
         include_bytes!(concat!(env!("OUT_DIR"), "/launcher.boot")),
     ),
     (
+        "launcher-petite.boot",
+        include_bytes!(concat!(env!("OUT_DIR"), "/launcher-petite.boot")),
+    ),
+    (
         "app_main.c",
         include_bytes!(concat!(env!("OUT_DIR"), "/app_main.c")),
     ),
@@ -53,11 +57,12 @@ const SYSLIBS: &[&str] = if cfg!(target_os = "macos") {
     &["-lm", "-ldl", "-lpthread", "-lrt"]
 };
 
-const USAGE: &str = "usage: chun build [-o|--out PATH] [--optimize-level 0-3]";
+const USAGE: &str = "usage: chun build [-o|--out PATH] [--optimize-level 0-3] [--petite]";
 
 pub fn main(args: &[String]) -> i32 {
     let mut out: Option<PathBuf> = None;
     let mut level = "2".to_string();
+    let mut petite = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -75,6 +80,7 @@ pub fn main(args: &[String]) -> i32 {
                     );
                 }
             }
+            "--petite" => petite = true, // chun-05e
             _ => fail(&format!("unexpected argument `{a}`"), Some(USAGE)),
         }
     }
@@ -131,18 +137,27 @@ pub fn main(args: &[String]) -> i32 {
 
     // 3. Link.
     let blobs = work.join("blobs.S");
-    let blob_list = [
-        ("chun_petite", tc.join("petite.boot")),
-        ("chun_scheme", tc.join("scheme.boot")),
-        ("chun_launcher", tc.join("launcher.boot")),
-        ("chun_app", app.clone()),
-    ];
+    // chun-05e: --petite leaves out scheme.boot (the compiler).
+    let mut blob_list = vec![("chun_petite", tc.join("petite.boot"))];
+    if !petite {
+        blob_list.push(("chun_scheme", tc.join("scheme.boot")));
+    }
+    let launcher = if petite {
+        "launcher-petite.boot"
+    } else {
+        "launcher.boot"
+    };
+    blob_list.push(("chun_launcher", tc.join(launcher)));
+    blob_list.push(("chun_app", app.clone()));
     write_if_changed(&blobs, blobs_asm(&blob_list).as_bytes());
     let cc = std::env::var("CC")
         .ok()
         .filter(|c| !c.is_empty())
         .unwrap_or_else(|| "cc".into());
     let mut cmd = Command::new(&cc);
+    if petite {
+        cmd.arg("-DCHUN_PETITE");
+    }
     cmd.arg("-O2")
         .arg("-I")
         .arg(&tc)

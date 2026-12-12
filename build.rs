@@ -49,6 +49,14 @@ fn main() {
         sq(&out.join("launcher.so"))
     );
     run_script(&chez, &out, &script, &launcher);
+    // chun-05e: same launcher for `chun build --petite` (needs only petite.boot).
+    let launcher_p = out.join("launcher-petite.boot");
+    let script = format!(
+        "(make-boot-file {} '(\"petite\") {})\n",
+        sq(&launcher_p),
+        sq(&out.join("launcher.so"))
+    );
+    run_script(&chez, &out, &script, &launcher_p);
 
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     println!("cargo:rustc-env=CHUN_CHEZ_VERSION={CHEZ_VERSION}");
