@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: chun test [FILTER...] [--json] [-j N] [--timeout SECS] [--verbose]";
+const USAGE: &str = "usage: chun test [FILTER...] [--json] [-j N] [--timeout SECS] [--test-timeout MS] [--only] [--verbose]";
 const SUFFIXES: &[&str] = &[".test.ss", ".test.sps", ".test.scm"];
 /// Never searched for tests.
 const SKIP_DIRS: &[&str] = &["build", "target", "node_modules"];
@@ -22,6 +22,9 @@ struct Opts {
     jobs: usize,
     timeout: Duration,
     verbose: bool,
+    // chun-5lt
+    test_timeout_ms: u64,
+    only: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -46,6 +49,7 @@ impl Status {
 struct Case {
     name: String,
     pass: bool,
+    skip: bool, // chun-5lt: skipped tests neither pass nor fail
     ms: u64,
     message: String,
 }
@@ -158,6 +162,8 @@ fn parse_args(args: &[String]) -> Opts {
         jobs: default_jobs,
         timeout: Duration::from_secs(120),
         verbose: false,
+        test_timeout_ms: 5000, // chun-5lt: Bun's default
+        only: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -172,6 +178,8 @@ fn parse_args(args: &[String]) -> Opts {
             "--verbose" | "-v" => o.verbose = true,
             "-j" | "--jobs" => o.jobs = num("-j") as usize,
             "--timeout" => o.timeout = Duration::from_secs(num("--timeout")),
+            "--test-timeout" => o.test_timeout_ms = num("--test-timeout"), // chun-5lt
+            "--only" => o.only = true,
             s if s.starts_with('-') => fail(&format!("unknown option `{s}`"), Some(USAGE)),
             s => o.filters.push(s.to_string()),
         }
@@ -228,7 +236,7 @@ fn run_parallel(
                         &files[i],
                         root,
                         &work.join(i.to_string()),
-                        opts.timeout,
+                        opts,
                     );
                     if tx.send((i, r)).is_err() {
                         break;
@@ -261,8 +269,9 @@ fn run_one(
     file: &Path,
     root: &Path,
     base: &Path,
-    timeout: Duration,
+    opts: &Opts,
 ) -> FileResult {
+    let timeout = opts.timeout;
     let report = base.with_extension("report");
     let out_path = base.with_extension("stdout");
     let err_path = base.with_extension("stderr");
@@ -288,6 +297,8 @@ fn run_one(
             .arg(file)
             .current_dir(root)
             .env("CHUN_TEST_REPORT", &report)
+            .env("CHUN_TEST_TIMEOUT_MS", opts.test_timeout_ms.to_string()) // chun-5lt
+            .env("CHUN_TEST_ONLY", if opts.only { "1" } else { "" })
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err)
@@ -323,7 +334,7 @@ fn run_one(
     let (cases, finished) = parse_report(&fs::read_to_string(&report).unwrap_or_default());
     res.cases = cases;
     res.exit_code = status.and_then(|s| s.code());
-    let any_failed = res.cases.iter().any(|c| !c.pass);
+    let any_failed = res.cases.iter().any(|c| c.failed());
     res.status = if timed_out {
         res.note = Some(format!(
             "timed out after {}s (use --timeout to change)",
@@ -386,6 +397,7 @@ fn parse_report(text: &str) -> (Vec<Case>, bool) {
             }
             Some(Case {
                 pass: f[0] == "pass",
+                skip: f[0] == "skip",
                 name: unescape(f[1]),
                 ms: f[2].parse().unwrap_or(0),
                 message: unescape(f[3]),
@@ -417,7 +429,9 @@ fn print_file(r: &FileResult, verbose: bool) {
         r.ms
     );
     for c in &r.cases {
-        if !c.pass {
+        if c.skip {
+            println!("  - {} (skipped)", c.name);
+        } else if !c.pass {
             println!("  ✗ {}", c.name);
             print!("{}", indent(&c.message, "      "));
         } else if verbose {
@@ -446,11 +460,17 @@ fn print_summary(results: &[FileResult], ms: u64) {
         .sum();
     let failed: usize = results
         .iter()
-        .map(|r| r.cases.iter().filter(|c| !c.pass).count())
+        .map(|r| r.cases.iter().filter(|c| c.failed()).count())
         .sum();
     let bad_files = results.iter().filter(|r| r.status != Status::Pass).count();
+    let skipped = skipped(results);
+    let skipped = if skipped > 0 {
+        format!(", {skipped} skipped")
+    } else {
+        String::new()
+    };
     println!(
-        "\n{passed} passed, {failed} failed; {} file{}, {bad_files} not passing ({:.2}s)",
+        "\n{passed} passed, {failed} failed{skipped}; {} file{}, {bad_files} not passing ({:.2}s)",
         results.len(),
         if results.len() == 1 { "" } else { "s" },
         ms as f64 / 1000.0
@@ -485,7 +505,7 @@ fn to_json(results: &[FileResult], ms: u64, ok: bool) -> String {
                     format!(
                         "{{\"name\":{},\"status\":\"{}\",\"duration_ms\":{},\"message\":{}}}",
                         js(&c.name),
-                        if c.pass { "pass" } else { "fail" },
+                        c.status(),
                         c.ms,
                         js(&c.message)
                     )
@@ -510,12 +530,36 @@ fn to_json(results: &[FileResult], ms: u64, ok: bool) -> String {
         .sum();
     let failed: usize = results
         .iter()
-        .map(|r| r.cases.iter().filter(|c| !c.pass).count())
+        .map(|r| r.cases.iter().filter(|c| c.failed()).count())
         .sum();
     let bad = results.iter().filter(|r| r.status != Status::Pass).count();
     format!(
-        "{{\"version\":1,\"ok\":{ok},\"summary\":{{\"tests_passed\":{passed},\"tests_failed\":{failed},\"files\":{},\"files_not_passing\":{bad},\"duration_ms\":{ms}}},\"files\":[{}]}}",
+        "{{\"version\":1,\"ok\":{ok},\"summary\":{{\"tests_passed\":{passed},\"tests_failed\":{failed},\"tests_skipped\":{},\"files\":{},\"files_not_passing\":{bad},\"duration_ms\":{ms}}},\"files\":[{}]}}",
+        skipped(results),
         results.len(),
         files.join(",")
     )
+}
+
+// chun-5lt
+impl Case {
+    fn failed(&self) -> bool {
+        !self.pass && !self.skip
+    }
+    fn status(&self) -> &'static str {
+        if self.skip {
+            "skip"
+        } else if self.pass {
+            "pass"
+        } else {
+            "fail"
+        }
+    }
+}
+
+fn skipped(results: &[FileResult]) -> usize {
+    results
+        .iter()
+        .map(|r| r.cases.iter().filter(|c| c.skip).count())
+        .sum()
 }

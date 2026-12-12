@@ -241,3 +241,54 @@ fn plain_run_of_a_failing_test_file_exits_1() {
         Some(7)
     );
 }
+
+// chun-5lt
+#[test]
+fn skip_only_and_per_test_timeouts() {
+    let s = project("t-skiponly");
+    s.write(
+        "demo/test/x.test.ss",
+        r#"(import (chezscheme) (chun test))
+(test "ok" (assert-true #t))
+(test-skip "skipped" (assert-true #f))
+(test-only "focused" (assert-equal 1 1))
+(test "raises inside a limited test" (assert-raises (car '())))
+(test-timeout 200 "spins" (let loop () (loop)))
+"#,
+    );
+    let o = s.chun("demo", &["test", "x.test"]);
+    assert_eq!(o.status.code(), Some(1));
+    let out = stdout(&o);
+    assert!(
+        out.contains("- skipped (skipped)") && out.contains("✗ spins"),
+        "{out}"
+    );
+    assert!(out.contains("timed out after 200 ms"), "{out}");
+    assert!(out.contains("3 passed, 1 failed, 1 skipped"), "{out}");
+
+    // --only: just the test-only test runs, so the spinning one is skipped.
+    let out = ok(&s.chun("demo", &["test", "x.test", "--only"]));
+    assert!(out.contains("1 passed, 0 failed, 4 skipped"), "{out}");
+
+    // The default per-test limit applies to plain `test` too.
+    s.write(
+        "demo/test/slow.test.ss",
+        "(import (chezscheme) (chun test))\n(test \"spins\" (let loop () (loop)))\n",
+    );
+    let o = s.chun(
+        "demo",
+        &["test", "slow.test", "--test-timeout", "300", "--json"],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    let j = json(&o);
+    assert_eq!(j["summary"]["tests_failed"], 1);
+    assert_eq!(j["summary"]["tests_skipped"], 0);
+    let t = &j["files"][0]["tests"][0];
+    assert_eq!(t["status"], "fail");
+    assert!(
+        t["message"]
+            .as_str()
+            .unwrap()
+            .contains("timed out after 300 ms")
+    );
+}

@@ -213,8 +213,20 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
   failed the program exits 1 (owner decision, 2026-12-12). A successful
   exit (normal end, `(exit)`, `(exit 0)`) becomes 1; other exit codes pass
   through.
-- **[open]** No per-test timeout (only per file), no `only`/`skip`, no
-  snapshot testing. Add when needed.
+- `test-skip`, `test-only`, and per-test time limits follow Bun (owner decision,
+  2026-12-12):
+  - Skipped tests are reported as `skip` and counted separately; they don't
+    fail the run.
+  - `test-only` matters only with `chun test --only`, which skips every other
+    test. Otherwise it behaves like `test`.
+  - Every test under `chun test` has a 5000 ms limit (Bun's default).
+    `--test-timeout MS` changes it, and `(test-timeout MS "name" ...)` sets it
+    for one test.
+  - The limit uses Chez engines, so it stops runaway computation. A test that
+    blocks inside a system call (`sleep`, I/O) is stopped by the per-file
+    `--timeout` instead.
+  - Under plain `chun run` only explicit `test-timeout` limits apply.
+- **[open]** No snapshot testing. Add when needed.
 
 ## D10. Packages: `chun add` / `chun install` [decided, open questions noted]
 
