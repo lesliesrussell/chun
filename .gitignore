@@ -4,4 +4,5 @@ spike/build/
 spike/hello-linux
 .DS_Store
 .omc/
+# chun-si4
 /dist/

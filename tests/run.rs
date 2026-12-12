@@ -262,3 +262,73 @@ fn project_r7rs_libraries_are_converted() {
         stderr(&o)
     );
 }
+
+// chun-01y
+#[test]
+fn project_r7rs_concurrency_symlinks_and_bad_names() {
+    let s = Sandbox::new("r7more");
+    ok(&s.chun(".", &["init", "demo"]));
+    let mut imports = String::new();
+    for i in 0..8 {
+        s.write(
+            &format!("demo/src/demo/l{i}.sld"),
+            &format!("(define-library (demo l{i}) (export v{i}) (import (rnrs)) (begin (define v{i} {i})))"),
+        );
+        imports += &format!(" (demo l{i})");
+    }
+    s.write(
+        "demo/src/main.ss",
+        &format!("(import (rnrs){imports})\n(display (+ v0 v7))\n"),
+    );
+    // Parallel commands in one project all succeed (fresh state each round).
+    for _ in 0..3 {
+        let _ = std::fs::remove_dir_all(s.path("demo/.chun"));
+        std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..6)
+                .map(|_| sc.spawn(|| s.chun("demo", &["run"])))
+                .collect();
+            for h in hs {
+                assert_eq!(ok(&h.join().unwrap()), "7");
+            }
+        });
+    }
+    let leftovers: Vec<_> = std::fs::read_dir(s.path("demo/.chun"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("r7.tmp") || n.starts_with("r7.stage"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+
+    // A symlinked .sld is converted, like Chez follows symlinked .sls.
+    s.write(
+        "demo/elsewhere/sym.sld",
+        "(define-library (demo sym) (export s) (import (rnrs)) (begin (define s 's)))",
+    );
+    std::os::unix::fs::symlink(
+        s.path("demo/elsewhere/sym.sld"),
+        s.path("demo/src/demo/sym.sld"),
+    )
+    .unwrap();
+    s.write(
+        "demo/src/main.ss",
+        "(import (rnrs) (demo sym))\n(display s)\n",
+    );
+    assert_eq!(ok(&s.chun("demo", &["run"])), "s");
+
+    // Names differing only in case are refused; an empty name is an error.
+    s.write(
+        "demo/src/demo/Big.sld",
+        "(define-library (demo L0) (export) (import (rnrs)))",
+    );
+    let o = s.chun("demo", &["run"]);
+    assert!(stderr(&o).contains("differ only in case"), "{}", stderr(&o));
+    std::fs::remove_file(s.path("demo/src/demo/Big.sld")).unwrap();
+    s.write(
+        "demo/src/demo/empty.sld",
+        "(define-library () (export) (import (rnrs)))",
+    );
+    let o = s.chun("demo", &["run"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("src/demo/empty.sld"), "{}", stderr(&o));
+}

@@ -17,7 +17,8 @@ pub struct Project {
     pub lib_dirs: Vec<PathBuf>,
     /// chun-q6d: [dependencies] name -> range string.
     pub deps: std::collections::BTreeMap<String, String>,
-    /// chun-4lx: [registry] settings (environment variables override them).
+    // chun-4lx
+    /// [registry] settings (environment variables override them).
     pub registry: RegistryConfig,
 }
 
@@ -27,6 +28,10 @@ pub struct RegistryConfig {
     /// Index URL, or an absolute path (relative paths are resolved against
     /// the project root when the manifest is read).
     pub index: Option<String>,
+    // chun-01y
+    /// `index` exactly as written in chun.toml, for chun.lock (the same on
+    /// every machine, unlike the resolved path).
+    pub index_as_written: Option<String>,
     /// Trusted key file, absolute.
     pub key: Option<PathBuf>,
 }
@@ -124,6 +129,7 @@ impl Project {
                 })?;
                 match k {
                     "index" => {
+                        registry.index_as_written = Some(v.to_string()); // chun-01y
                         registry.index = Some(if v.contains("://") || Path::new(v).is_absolute() {
                             v.to_string()
                         } else {
@@ -166,7 +172,8 @@ impl Project {
             let rel = d.strip_prefix(&self.root).unwrap_or(d);
             v.push((d.clone(), obj.join(rel)));
         }
-        // chun-7e3: R7RS libraries of the project, converted.
+        // chun-7e3
+        // R7RS libraries of the project, converted.
         if let Err(e) = self.sync_r7() {
             crate::fail(&e, None);
         }
@@ -197,8 +204,12 @@ impl Project {
             if rels.is_empty() {
                 continue;
             }
-            let tmp = self.state_dir().join("r7.tmp");
+            // chun-01y: per process, so concurrent chun commands never share it
+            let tmp = self
+                .state_dir()
+                .join(format!("r7.tmp.{}", std::process::id()));
             let _ = fs::remove_dir_all(&tmp);
+            let _cleanup = RemoveOnDrop(tmp.clone());
             let exe = std::env::current_exe().map_err(|e| format!("cannot locate chun: {e}"))?;
             let o = std::process::Command::new(exe)
                 .args(["__driver", "r7-translate", "--"])
@@ -224,7 +235,11 @@ impl Project {
             for line in String::from_utf8_lossy(&o.stdout).lines() {
                 let f: Vec<&str> = line.split('\t').collect();
                 match f.as_slice() {
-                    ["R", rel, _orig, name @ ..] if !name.is_empty() => {
+                    ["R", rel, _orig, name @ ..] => {
+                        // chun-01y
+                        if name.is_empty() {
+                            return Err(format!("{}: the library name is empty", shown(rel)));
+                        }
                         if name.iter().any(|c| {
                             c.is_empty() || *c == "." || *c == ".." || c.contains(['/', '\\'])
                         }) {
@@ -248,21 +263,47 @@ impl Project {
                     ["E", rel, msg @ ..] => {
                         return Err(format!("{}: {}", shown(rel), msg.join(" ")));
                     }
-                    _ => {}
+                    // chun-01y
+                    _ => {
+                        return Err(format!(
+                            "unexpected output from the R7RS converter: {line:?}"
+                        ));
+                    }
                 }
             }
-            let _ = fs::remove_dir_all(&tmp);
+        }
+        // chun-01y: case-insensitive file systems (macOS default) would let
+        // (a B) and (a b) overwrite each other.
+        let mut folded: std::collections::BTreeMap<String, &String> =
+            std::collections::BTreeMap::new();
+        for (target, (_, from)) in &wanted {
+            if let Some(other) = folded.insert(target.to_string_lossy().to_lowercase(), from) {
+                return Err(format!(
+                    "{other} and {from} define libraries whose names differ only in case; \
+                     they would map to the same file"
+                ));
+            }
         }
         if wanted.is_empty() {
             let _ = fs::remove_dir_all(&out);
             return Ok(());
         }
-        for (target, (body, _)) in &wanted {
+        // chun-01y: write-then-rename, so a concurrent reader never sees a
+        // half-written file. The temporary file is outside `out`, where a
+        // concurrent remove_unwanted cannot delete it.
+        let stage = self
+            .state_dir()
+            .join(format!("r7.stage.{}", std::process::id()));
+        let _cleanup = RemoveOnDrop(stage.clone());
+        for (i, (target, (body, _))) in wanted.iter().enumerate() {
             if fs::read(target).is_ok_and(|cur| &cur == body) {
                 continue;
             }
-            fs::create_dir_all(target.parent().unwrap())
-                .and_then(|_| fs::write(target, body))
+            let t = stage.join(i.to_string());
+            fs::create_dir_all(&stage)
+                .and_then(|_| fs::create_dir_all(target.parent().unwrap()))
+                .and_then(|_| fs::write(&t, body))
+                .and_then(|_| fs::rename(&t, target))
                 .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
         }
         remove_unwanted(&out, &wanted);
@@ -270,9 +311,24 @@ impl Project {
     }
 }
 
-// chun-7e3: `.sld` files under dir (relative paths), skipping hidden dirs.
+// chun-7e3
+/// `.sld` files under dir (relative paths), skipping hidden dirs.
 fn find_sld(root: &Path, rel: &Path, out: &mut Vec<String>) {
-    let Ok(rd) = fs::read_dir(root.join(rel)) else {
+    find_sld_in(root, rel, out, &mut std::collections::BTreeSet::new())
+}
+
+// chun-01y: follows symlinks (as Chez does), guarding against loops.
+fn find_sld_in(
+    root: &Path,
+    rel: &Path,
+    out: &mut Vec<String>,
+    seen: &mut std::collections::BTreeSet<PathBuf>,
+) {
+    let dir = root.join(rel);
+    if !fs::canonicalize(&dir).is_ok_and(|c| seen.insert(c)) {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(&dir) else {
         return;
     };
     let mut es: Vec<_> = rd.flatten().collect();
@@ -280,15 +336,23 @@ fn find_sld(root: &Path, rel: &Path, out: &mut Vec<String>) {
     for e in es {
         let name = e.file_name();
         let r = rel.join(&name);
-        match e.file_type() {
-            Ok(t) if t.is_dir() && !name.to_string_lossy().starts_with('.') => {
-                find_sld(root, &r, out)
+        match fs::metadata(e.path()) {
+            Ok(m) if m.is_dir() && !name.to_string_lossy().starts_with('.') => {
+                find_sld_in(root, &r, out, seen)
             }
-            Ok(t) if t.is_file() && r.extension().is_some_and(|x| x == "sld") => {
+            Ok(m) if m.is_file() && r.extension().is_some_and(|x| x == "sld") => {
                 out.push(r.to_string_lossy().into_owned())
             }
             _ => {}
         }
+    }
+}
+
+// chun-01y
+struct RemoveOnDrop(PathBuf);
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -343,6 +407,26 @@ pub fn prune_stale_objects(dirs: &[(PathBuf, PathBuf)]) {
     for (src, obj) in dirs {
         walk(src, obj, Path::new(""));
     }
+}
+
+// chun-01y
+/// Exclusive per-project lock (blocks until free) for the steps that write
+/// .chun: converting R7RS, pruning, and compiling imports. Released when the
+/// file is closed.
+pub fn lock(dir: &Path) -> fs::File {
+    let path = dir.join("lock");
+    let f = fs::create_dir_all(dir)
+        .and_then(|_| {
+            fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)
+        })
+        .unwrap_or_else(|e| crate::fail(&format!("cannot open {}: {e}", path.display()), None));
+    f.lock()
+        .unwrap_or_else(|e| crate::fail(&format!("cannot lock {}: {e}", path.display()), None));
+    f
 }
 
 /// Driver arguments for a set of library dirs.

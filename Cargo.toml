@@ -19,7 +19,8 @@ sha2 = "0.10"     # verify package archives against the index's sha256
 flate2 = "1"      # .tgz (snow-fort), pure-Rust miniz backend
 tar = "0.4"       # archive extraction with path-escape protection
 lzma-rs = "0.3"   # .tar.xz (archive.akkuscm.org repacks)
-# chun-si4: no bzip2: detached signatures are never compressed (one less crate/license)
+# chun-si4
+# no bzip2: detached signatures are never compressed (one less crate/license)
 pgp = { version = "0.16", default-features = false }
 sha1 = "0.10"
 

@@ -294,22 +294,29 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
     result.
 - `chun update [pkg...]`:
   - Fetches the index and moves the named packages (all, if none are named)
-    to the newest versions their chun.toml ranges allow. Other packages keep
-    their locked versions if those still fit.
+    to the newest versions their chun.toml ranges allow.
+  - With names, every other locked package is held at exactly its version
+    (unless chun.toml no longer allows it). The result therefore never depends
+    on package names (review chun-01y). When a held package is what keeps a
+    named one back, chun says so: `note: z 2.0.0 is allowed by chun.toml but
+    needs other locked packages to change`.
   - Prints each change (`updated a 1.0.0 -> 1.1.0`).
   - chun.toml is never changed. To move past a range, use `chun add
     pkg@range`. (This is Bun's `update` without `--latest`.)
-- **Resolver** (chun-kgg): a depth-first backtracking search.
+- **Resolver** (chun-kgg, reworked in chun-01y): a depth-first search.
   - Packages are decided in name order. Candidates go pinned version first,
-    then newest first.
-  - A choice must satisfy every known constraint on it, and its dependencies
-    must accept what is already chosen.
-  - Deterministic for the same index, manifest and lock.
-  - If no solution exists, the first conflict met is reported, in the same
-    format as before. A 200,000-step budget turns a pathological index into
-    an error instead of a hang.
-  - Tested with a graph that only backtracking solves; the old greedy
-    resolver fails it.
+    then newest first. Deterministic for the same index, manifest and lock.
+  - Forward checking: a candidate is rejected at once if one of its
+    dependencies would have no acceptable version left.
+  - Conflict-directed backjumping: a failure carries the packages that caused
+    it. When a package's choice played no part, the search skips that
+    package's other versions instead of retrying them.
+  - Why: review found the first version (plain backtracking) exponential.
+    Six packages with ten versions each between a conflict and its cause hit
+    the 200,000-step budget. Both review cases now finish in a few dozen
+    steps (unit tests in resolve.rs).
+  - If no solution exists, the first conflict met is reported. The step
+    budget stays as a last guard.
 - **Index location** (owner decision, 2026-12-12; Bun layers bunfig.toml,
   a user file and env vars). chun uses two of those layers:
   - In chun.toml: `[registry] index = "<url or path>"` and
@@ -318,6 +325,11 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
   - Environment variables `CHUN_AKKU_INDEX` and `CHUN_AKKU_KEY` override
     them, for one machine or for CI.
   - Unknown `[registry]` keys are errors.
+  - chun.lock records `index` as written in chun.toml, not this machine's
+    absolute path, so the lock is the same for everyone.
+  - The two variables override separately. With only `CHUN_AKKU_INDEX` set,
+    the index is still checked against chun.toml's `key`. A mismatch fails
+    loudly with the key named.
   - No user-wide config file until someone needs one.
 
 ## D11. Independent review and fixes [decided]
@@ -492,6 +504,23 @@ of the Akku index: 290 snow-fort packages, all depending on `akku-r7rs`.
     warning), and two files defining one library are refused.
   - Importing `(scheme ...)` without akku-r7rs gets a hint to
     `chun add akku-r7rs`.
+  - Symlinked `.sld` files and directories are followed (as Chez follows
+    symlinked `.sls`), with loop protection.
+  - Errors: an empty library name; two names that differ only in case (they
+    would share one file on macOS's case-insensitive disk); and any converter
+    output chun does not recognize.
+- **Concurrent commands** (review chun-01y).
+  - Each `chun run`, `test` and `build` takes an exclusive lock on
+    `.chun/lock` (`File::lock`, std) while it converts R7RS, prunes, and
+    compiles imports.
+  - `run` hands the lock to the driver, which compiles the program's imports
+    and then closes it, before the program starts. A long-running program
+    never blocks other commands.
+  - Chez compiles each library to a per-process name and renames it into
+    place. Two compiles of the same source differ, and a process that read
+    one object half-way through and the other later fails.
+  - Tested: 6 parallel `chun run` × 3 rounds on a fresh project; before the
+    fix, 17 of 30 runs failed.
 - **Evidence.**
   - Offline test with a fixture: includes, include-ci, cond-expand, numeric
     names, a `(srfi N)` import, `#u8`, `#\null`, a `|a\|b\x41;|` symbol, a skipped

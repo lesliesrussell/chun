@@ -22,7 +22,15 @@ unsafe extern "C" {
 /// runtime/driver.ss for the protocol). Returns the Scheme exit status.
 pub fn run_driver(args: &[String]) -> i32 {
     let mut argv: Vec<CString> = vec![CString::new("chun").unwrap()];
-    for a in args {
+    // chun-01y: this process's id names the driver's temporary object files
+    let mut args = args.to_vec();
+    if !args.is_empty() {
+        args.splice(
+            1..1,
+            ["--opt".into(), "pid".into(), std::process::id().to_string()],
+        );
+    }
+    for a in &args {
         argv.push(CString::new(a.as_bytes()).unwrap_or_else(|_| {
             crate::fail(&format!("argument contains a NUL byte: {a:?}"), None)
         }));

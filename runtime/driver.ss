@@ -80,15 +80,40 @@
     (reset-handler (lambda () (exit 1)))
     (keyboard-interrupt-handler (lambda () (exit 130))))
 
-  (define (setup-libs libs)
+  (define (setup-libs libs opts)
     (library-directories libs)
     (compile-imported-libraries #t)
-    (compile-file-message #f))
+    (compile-file-message #f)
+    ;; chun-01y: compile each library to a per-process name, then rename it
+    ;; into place (atomic), so concurrent chun commands in one project never
+    ;; load a half-written object.
+    (let ([tag (opt opts "pid" #f)])
+      (when tag
+        (compile-library-handler
+          (lambda (src obj)
+            (let* ([root (path-root obj)]
+                   [tmp-root (string-append root ".tmp" tag)]
+                   [tmp (string-append tmp-root "." (path-extension obj))]
+                   [tmp-wpo (string-append tmp-root ".wpo")])
+              (guard (c [#t (for-each (lambda (f) (when (file-exists? f) (delete-file f)))
+                                      (list tmp tmp-wpo))
+                            (raise c)])
+                (compile-library src tmp))
+              (when (file-exists? tmp-wpo)
+                (rename-file tmp-wpo (string-append root ".wpo")))
+              (rename-file tmp obj)))))))
 
   ;; run: rest = (file arg ...)
   (define (cmd-run libs opts rest)
     (when (null? rest) (internal-error "run: no file"))
-    (setup-libs libs)
+    (setup-libs libs opts)
+    ;; chun-01y: compile the program's imports while holding the project
+    ;; lock chun passed in, then close it (releasing the lock) before the
+    ;; program runs. Errors here are left for the real run to report.
+    (let ([fd (opt opts "lockfd" #f)])
+      (when fd
+        (guard (c [#t (void)]) (compile-imports (car rest)))
+        (close-port (open-fd-input-port (string->number fd)))))
     (command-line rest)
     (command-line-arguments (cdr rest))
     (load-program (car rest))
@@ -112,7 +137,7 @@
     (let* ([entry (car rest)] [objdir (cadr rest)] [out (caddr rest)]
            [prog-so (string-append objdir "/" (path-root (path-last entry)) ".so")]
            [prog-wpo (string-append (path-root prog-so) ".wpo")])
-      (setup-libs libs)
+      (setup-libs libs opts)
       (generate-wpo-files #t)
       (generate-inspector-information #f)
       (optimize-level (string->number (opt opts "optimize-level" "2")))
@@ -130,12 +155,18 @@
       (mkdir-p (path-parent dir))
       (mkdir dir)))
 
+  ;; chun-01y
+  (define (compile-imports file)
+    (let ([form (call-with-input-file file read)])
+      (when (and (pair? form) (eq? (car form) 'import))
+        (apply environment (cdr form)))))
+
   ;; chun-hcy
   ;; test-prepare: rest = files. Compiles every library the files import, so
   ;; parallel test workers find up-to-date objects instead of racing to write
   ;; the same .so. Errors are ignored here; each worker reports its own.
   (define (cmd-test-prepare libs opts rest)
-    (setup-libs libs)
+    (setup-libs libs opts)
     (for-each
       (lambda (file)
         (guard (c [#t (void)])

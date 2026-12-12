@@ -1,4 +1,5 @@
-# chun-si4: cargo-about config for THIRD-PARTY-LICENSES (`just licenses`).
+# chun-si4
+# cargo-about config for THIRD-PARTY-LICENSES (`just licenses`).
 # Only these licenses are accepted. A dependency under any other license
 # makes generation fail, so a new license gets a deliberate review.
 accepted = [

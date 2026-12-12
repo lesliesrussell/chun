@@ -8,7 +8,7 @@ use crate::fail;
 use crate::pkg::akku::AkkuIndex;
 use crate::pkg::install;
 use crate::pkg::lock::{LOCKFILE, Lock};
-use crate::pkg::resolve::resolve;
+use crate::pkg::resolve::{resolve, resolve_held};
 use crate::pkg::semver::{Range, Version};
 use crate::pkg::{Registry, Release};
 use crate::project::{MANIFEST, Project, cache_dir};
@@ -50,6 +50,7 @@ pub fn add(args: &[String]) -> i32 {
     let mut roots = manifest_ranges(&p);
     let lock = Lock::read(&p.root).unwrap_or_else(|e| fail(&e, None));
     let pins = lock.as_ref().map(Lock::pins).unwrap_or_default();
+    // chun-4lx
     let index = AkkuIndex::fetch(&cache_dir(), &p.registry).unwrap_or_else(|e| fail(&e, None));
     // (name, range written to chun.toml)
     let mut requested: Vec<(String, String)> = Vec::new();
@@ -119,8 +120,8 @@ pub fn install_cmd(args: &[String]) -> i32 {
     let p = project();
     let roots = manifest_ranges(&p);
     if roots.is_empty() {
+        remove_lockfile(&p); // chun-01y
         install::remove_all(&p.state_dir());
-        let _ = std::fs::remove_file(p.root.join(LOCKFILE));
         println!("no dependencies");
         return 0;
     }
@@ -147,6 +148,7 @@ pub fn install_cmd(args: &[String]) -> i32 {
         return 0;
     }
     let pins = lock.as_ref().map(Lock::pins).unwrap_or_default();
+    // chun-4lx
     let index = AkkuIndex::fetch(&cache_dir(), &p.registry).unwrap_or_else(|e| fail(&e, None));
     let releases = resolve(&roots, &pins, &index).unwrap_or_else(|e| fail(&e, None));
     finish(&p, &index, &releases);
@@ -181,8 +183,8 @@ pub fn remove(args: &[String]) -> i32 {
     }
     let lock = Lock::read(&p.root).unwrap_or_else(|e| fail(&e, None));
     if roots.is_empty() {
+        remove_lockfile(&p); // chun-01y
         install::remove_all(&p.state_dir());
-        let _ = std::fs::remove_file(p.root.join(LOCKFILE));
     } else if let Some(l) = lock.as_ref().filter(|l| satisfies(l, &roots)) {
         let pruned = prune_lock(l, &roots);
         install::install(&p.state_dir(), &cache_dir(), &pruned.packages)
@@ -224,6 +226,13 @@ pub fn update(args: &[String]) -> i32 {
     let p = project();
     let roots = manifest_ranges(&p);
     if roots.is_empty() {
+        // chun-01y
+        if let Some(a) = args.first() {
+            fail(
+                &format!("`{a}` is not a dependency: {MANIFEST} has none"),
+                None,
+            );
+        }
         println!("no dependencies");
         return 0;
     }
@@ -237,16 +246,25 @@ pub fn update(args: &[String]) -> i32 {
             );
         }
     }
-    let mut pins = old.clone();
-    if args.is_empty() {
-        pins.clear();
+    // chun-01y: `chun update a b` moves only a and b. Every other locked
+    // package is held at its version (unless chun.toml no longer allows it),
+    // so the outcome never depends on package names.
+    let hold: BTreeMap<String, String> = if args.is_empty() {
+        BTreeMap::new()
     } else {
-        for a in args {
-            pins.remove(a);
-        }
-    }
+        old.iter()
+            .filter(|(n, v)| {
+                !args.contains(n)
+                    && roots
+                        .get(*n)
+                        .is_none_or(|rg| Version::parse(v).is_ok_and(|v| rg.matches(&v)))
+            })
+            .map(|(n, v)| (n.clone(), v.clone()))
+            .collect()
+    };
     let index = AkkuIndex::fetch(&cache_dir(), &p.registry).unwrap_or_else(|e| fail(&e, None));
-    let releases = resolve(&roots, &pins, &index).unwrap_or_else(|e| fail(&e, None));
+    let releases =
+        resolve_held(&roots, &BTreeMap::new(), &hold, &index).unwrap_or_else(|e| fail(&e, None));
     finish(&p, &index, &releases);
     let new: BTreeMap<&str, String> = releases
         .iter()
@@ -274,6 +292,25 @@ pub fn update(args: &[String]) -> i32 {
     }
     if changed == 0 {
         println!("everything is up to date");
+    }
+    // chun-01y: say when a held package is what keeps a named one back.
+    for a in args {
+        let (Some(rg), Some(now)) = (roots.get(a), new.get(a.as_str())) else {
+            continue;
+        };
+        let best = index
+            .releases(a)
+            .into_iter()
+            .map(|r| &r.version)
+            .filter(|v| rg.matches(v))
+            .max();
+        if let Some(best) = best
+            && best.to_string() != *now
+        {
+            println!(
+                "note: {a} {best} is allowed by {MANIFEST} but needs other locked packages to change; run `chun update` to move everything"
+            );
+        }
     }
     0
 }
@@ -326,6 +363,17 @@ fn prune_lock(l: &Lock, roots: &BTreeMap<String, Range>) -> Lock {
     let mut out = l.clone();
     out.packages.retain(|p| keep.contains(p.name.as_str()));
     out
+}
+
+// chun-01y
+fn remove_lockfile(p: &Project) {
+    match std::fs::remove_file(p.root.join(LOCKFILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => fail(
+            &format!("cannot remove {}: {e}", p.root.join(LOCKFILE).display()),
+            None,
+        ),
+        _ => {}
+    }
 }
 
 fn plural(n: usize) -> &'static str {

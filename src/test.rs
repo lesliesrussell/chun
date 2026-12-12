@@ -107,6 +107,7 @@ pub fn main(args: &[String]) -> i32 {
     if p.root.join("test").is_dir() {
         extra.push(p.root.join("test"));
     }
+    let lock = project::lock(&p.state_dir()); // chun-01y: until imports are compiled
     let dirs = p.library_dirs(&p.state_dir().join("obj"), &extra);
     project::prune_stale_objects(&dirs); // chun-icx
     let lib_args = project::lib_args(&dirs);
@@ -141,6 +142,7 @@ pub fn main(args: &[String]) -> i32 {
         }
     }
 
+    drop(lock); // chun-01y: objects are fresh; workers only read them
     let results = run_parallel(&exe, &lib_args, &files, &p.root, &work, &opts);
     let elapsed = started.elapsed().as_millis() as u64;
     let ok = results.iter().all(|r| r.status == Status::Pass);

@@ -1167,3 +1167,55 @@ fn resolver_backtracks_to_older_versions() {
         stderr(&o)
     );
 }
+
+// chun-01y
+#[test]
+fn update_named_holds_the_rest_and_says_why() {
+    let s = Sandbox::new("updhold");
+    let idx = registry(&s, &[simple("b", "1.0.0", &[]), simple("z", "1.0.0", &[])]);
+    ok(&s.chun(".", &["init", "demo"]));
+    ok(&add(&s, "demo", &idx, &["b@>=1.0.0", "z@>=1.0.0"]));
+    let idx = registry(
+        &s,
+        &[
+            simple("b", "1.0.0", &[]),
+            simple("b", "2.0.0", &[]),
+            simple("z", "1.0.0", &[]),
+            simple("z", "2.0.0", &[("b", "^2.0.0")]),
+        ],
+    );
+    let env = [
+        ("CHUN_AKKU_INDEX", idx.as_str()),
+        ("CHUN_AKKU_KEY", &fixture_key("trusted")),
+    ];
+    let out = ok(&s.cmd_env(chun(), "demo", &["update", "z"], &env));
+    assert!(
+        out.contains("note: z 2.0.0 is allowed") && !out.contains("updated b"),
+        "{out}"
+    );
+    let out = ok(&s.cmd_env(chun(), "demo", &["update", "z", "b"], &env));
+    assert!(
+        out.contains("updated z 1.0.0 -> 2.0.0") && out.contains("updated b 1.0.0 -> 2.0.0"),
+        "{out}"
+    );
+
+    // chun.lock records [registry] index as written, not an absolute path.
+    let m = read(&s, "demo/chun.toml");
+    s.write(
+        "demo/chun.toml",
+        &format!("{m}\n[registry]\nindex = \"../registry/Akku-index.scm\"\n"),
+    );
+    ok(&s.cmd_env(
+        chun(),
+        "demo",
+        &["update"],
+        &[("CHUN_AKKU_KEY", &fixture_key("trusted"))],
+    ));
+    let lock = read(&s, "demo/chun.lock");
+    assert!(lock.contains("\"../registry/Akku-index.scm\""), "{lock}");
+
+    // update NAME with no dependencies at all is an error.
+    ok(&s.chun("demo", &["remove", "b", "z"]));
+    let o = s.chun("demo", &["update", "b"]);
+    assert_eq!(o.status.code(), Some(1));
+}

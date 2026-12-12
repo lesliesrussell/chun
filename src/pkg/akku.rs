@@ -7,6 +7,7 @@
 use super::fetch::{fetch, sha256_hex};
 use super::semver::{Range, Version};
 use super::{Registry, Release};
+// chun-4lx
 use crate::project::RegistryConfig;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,20 +23,27 @@ pub struct AkkuIndex {
     pub signer: String,
 }
 
-/// Index location: $CHUN_AKKU_INDEX (URL or path) or the public Akku archive.
-/// chun-4lx: CHUN_AKKU_INDEX, else chun.toml's [registry] index, else Akku's.
+// chun-4lx
+/// Index location: CHUN_AKKU_INDEX, else chun.toml's [registry] index, else
+/// the public Akku archive.
 pub fn index_source(cfg: &RegistryConfig) -> String {
+    index_env()
+        .or_else(|| cfg.index.clone())
+        .unwrap_or_else(|| DEFAULT_INDEX.into())
+}
+
+// chun-01y
+fn index_env() -> Option<String> {
     std::env::var("CHUN_AKKU_INDEX")
         .ok()
         .filter(|s| !s.is_empty())
-        .or_else(|| cfg.index.clone())
-        .unwrap_or_else(|| DEFAULT_INDEX.into())
 }
 
 impl AkkuIndex {
     /// Downloads the index, verifies its OpenPGP signature (chun-6gw), caches
     /// it (content-addressed) and loads it. An unsigned or badly signed index
     /// is never used.
+    // chun-4lx
     pub fn fetch(cache: &Path, cfg: &RegistryConfig) -> Result<AkkuIndex, String> {
         let source = index_source(cfg);
         let bytes = fetch(&source).map_err(|e| {
@@ -53,6 +61,13 @@ impl AkkuIndex {
         }
         let mut idx = Self::load(&path, source, format!("sha256:{sha}"))?;
         idx.signer = signer;
+        // chun-01y: chun.lock records chun.toml's spelling, not this
+        // machine's absolute path.
+        if index_env().is_none()
+            && let Some(w) = &cfg.index_as_written
+        {
+            idx.source = w.clone();
+        }
         Ok(idx)
     }
 
@@ -139,6 +154,7 @@ pub fn signature_location(source: &str, index: &[u8]) -> String {
 /// Trusted keys: the pinned Akku archive key, or the key file named by
 /// $CHUN_AKKU_KEY (for a mirror that signs with its own key). There is no way
 /// to skip verification.
+// chun-4lx
 fn trusted_keys(cfg: &RegistryConfig) -> Result<(Vec<u8>, String), String> {
     let env = std::env::var("CHUN_AKKU_KEY")
         .ok()
@@ -168,6 +184,7 @@ fn trusted_keys(cfg: &RegistryConfig) -> Result<(Vec<u8>, String), String> {
     }
 }
 
+// chun-4lx
 fn verify_index(source: &str, bytes: &[u8], cfg: &RegistryConfig) -> Result<String, String> {
     let sig_loc = signature_location(source, bytes);
     let sig = fetch(&sig_loc).map_err(|e| {

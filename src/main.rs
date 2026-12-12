@@ -59,7 +59,8 @@ fn main() {
         "test" => test::main(rest),
         "add" => add::add(rest),
         "install" => add::install_cmd(rest),
-        "remove" => add::remove(rest), // chun-5s2
+        // chun-5s2
+        "remove" => add::remove(rest),
         "update" => add::update(rest),
         // Hidden: raw driver access, used by chun itself for child processes.
         "__driver" => chez::run_driver(rest),

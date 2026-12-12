@@ -32,6 +32,7 @@ licenses:
     mkdir -p dist
     cargo about generate --fail -o dist/THIRD-PARTY-LICENSES about.hbs
 
+# chun-si4
 # Release bundle in dist/: chun, NOTICE, LICENSE and THIRD-PARTY-LICENSES
 [group('build')]
 release: build licenses
@@ -96,6 +97,7 @@ test-linux:
 e2e-linux:
     ci/e2e-linux.sh
 
+# chun-si4
 # Remove build artifacts (keeps .beads, .omc and local state)
 [group('clean')]
 clean:

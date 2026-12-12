@@ -24,6 +24,12 @@ pub fn main(args: &[String]) -> i32 {
             Some("pass a file: `chun run path/to/main.ss`"),
         );
     }
+    // chun-01y: the driver releases this lock once the program's imports
+    // are compiled, before the program runs.
+    let lock = project::lock(&match &project {
+        Some(p) => p.state_dir(),
+        None => standalone_dirs(&file)[0].1.clone(),
+    });
     let dirs = match &project {
         Some(p) => p.library_dirs(&p.state_dir().join("obj"), &[]),
         None => standalone_dirs(&file),
@@ -31,6 +37,13 @@ pub fn main(args: &[String]) -> i32 {
     project::prune_stale_objects(&dirs); // chun-icx
     let mut dargs = vec!["run".to_string()];
     dargs.extend(project::lib_args(&dirs));
+    // chun-01y
+    use std::os::fd::IntoRawFd;
+    dargs.extend([
+        "--opt".into(),
+        "lockfd".into(),
+        lock.into_raw_fd().to_string(),
+    ]);
     dargs.push("--".into());
     dargs.push(file.display().to_string());
     dargs.extend(prog_args.iter().cloned());
