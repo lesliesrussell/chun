@@ -35,6 +35,7 @@ licenses:
     mkdir -p dist
     cargo about generate --fail -o dist/THIRD-PARTY-LICENSES about.hbs
     cat third_party/libuv/LICENSE third_party/libuv/LICENSE-extra >> dist/THIRD-PARTY-LICENSES
+    cat third_party/openssl/LICENSE >> dist/THIRD-PARTY-LICENSES
 
 # chun-si4
 # Release bundle in dist/: chun, NOTICE, LICENSE and THIRD-PARTY-LICENSES

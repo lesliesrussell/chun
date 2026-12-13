@@ -475,6 +475,10 @@ pub fn lib_args(dirs: &[(PathBuf, PathBuf)], obj_root: &Path) -> Vec<String> {
             "http.sls",
             include_bytes!("../runtime/stdlib/chun/http.sls"),
         ),
+        (
+            "websocket.sls",
+            include_bytes!("../runtime/stdlib/chun/websocket.sls"),
+        ),
     ];
     for (name, source) in libraries {
         crate::build::write_if_changed(&chun.join(name), source);

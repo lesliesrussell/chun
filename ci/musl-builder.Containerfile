@@ -13,3 +13,4 @@ RUN rustup-init -y -q --profile minimal --default-toolchain stable
 ENV PATH=/root/.cargo/bin:/opt/chez/bin:$PATH \
     CHUN_CHEZ=/opt/chez/bin/scheme
 RUN apk add --no-cache libuv-dev libuv-static >/dev/null
+RUN apk add --no-cache openssl-dev openssl-libs-static >/dev/null

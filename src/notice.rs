@@ -11,6 +11,7 @@ const NANOPASS: &str = include_str!("../third_party/chez-scheme/LICENSE.nanopass
 const UNICODE: &str = include_str!("../third_party/chez-scheme/LICENSE.unicode");
 const LIBUV: &str = include_str!("../third_party/libuv/LICENSE");
 const LIBUV_EXTRA: &str = include_str!("../third_party/libuv/LICENSE-extra");
+const OPENSSL: &str = include_str!("../third_party/openssl/LICENSE");
 
 /// An extra statically linked component (e.g. musl libc on Linux).
 pub struct Extra {
@@ -44,6 +45,7 @@ KEEP THIS FILE WITH THE EXECUTABLE.\n\n",
   * Code generated with Nanopass (MIT) and Unicode data (Unicode License v3).
   * SQLite (public domain, https://sqlite.org/copyright.html), linked statically.
   * libuv (MIT, with additional notices for bundled code), linked statically.
+  * OpenSSL (Apache 2.0), linked statically.
 "#;
     for e in extras {
         s += &format!("  * {}\n", e.summary);
@@ -82,6 +84,7 @@ If you rename the executable, keep this file with it under any name.
         ("Unicode data (Unicode License v3)", UNICODE),
         ("libuv (MIT)", LIBUV),
         ("libuv additional notices", LIBUV_EXTRA),
+        ("OpenSSL (Apache 2.0)", OPENSSL),
     ];
     for e in extras {
         parts.push((e.title, e.license));

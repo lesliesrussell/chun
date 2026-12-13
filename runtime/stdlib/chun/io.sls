@@ -1,6 +1,11 @@
 (library (chun io)
-  (export io-listen io-port io-next io-read io-write io-close io-check)
+  (export io-listen io-port io-next io-read io-write io-close io-check
+          make-io-upgrade io-upgrade? io-upgrade-head io-upgrade-start
+          make-io-session io-session-read io-session-write io-session-close)
   (import (chezscheme))
+
+  (define-record-type io-upgrade (fields head start))
+  (define-record-type io-session (fields read write close))
 
   (define-syntax define-ffi
     (syntax-rules ()

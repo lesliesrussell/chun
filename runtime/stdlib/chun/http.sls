@@ -347,6 +347,7 @@
       [(304) "Not Modified"] [(307) "Temporary Redirect"] [(308) "Permanent Redirect"]
       [(400) "Bad Request"] [(401) "Unauthorized"] [(403) "Forbidden"]
       [(404) "Not Found"] [(405) "Method Not Allowed"] [(413) "Content Too Large"]
+      [(426) "Upgrade Required"]
       [(500) "Internal Server Error"] [(503) "Service Unavailable"] [else ""]))
 
   (define (body-bytes body) (if (string? body) (string->utf8 body) body))
@@ -405,7 +406,7 @@
            (lambda () (io-close socket) #f)]))))
 
   (define-record-type connection
-    (fields buffer parser (mutable on-write)))
+    (fields buffer parser (mutable on-write) (mutable session)))
 
   (define (handle-request handler request)
     (guard (ex [else
@@ -413,8 +414,23 @@
                  (newline (current-error-port))
                  (response "Internal Server Error" 500)])
       (let ([result (handler request)])
-        (unless (response? result) (error 'serve "handler must return a response"))
+        (unless (or (response? result) (io-upgrade? result))
+          (error 'serve "handler must return a response or upgrade"))
         result)))
+
+  (define (start-response socket connection parsed handler)
+    (let* ([request (vector-ref parsed 0)]
+           [protocol (vector-ref parsed 1)]
+           [result (handle-request handler request)])
+      (if (and (io-upgrade? result) (string=? protocol "HTTP/1.1"))
+          (begin
+            (io-write socket (io-upgrade-head result))
+            (lambda ()
+              (connection-session-set! connection
+                ((io-upgrade-start result) socket (vector-ref parsed 2)))
+              #f))
+          (send-response socket request protocol
+            (if (response? result) result (response "Upgrade requires HTTP/1.1" 400))))))
 
   (define (serve handler . options)
     (unless (procedure? handler) (assertion-violation 'serve "expected a handler" handler))
@@ -432,15 +448,18 @@
               (let* ([kind (vector-ref event 0)]
                      [socket (vector-ref event 1)]
                      [status (vector-ref event 2)]
-                     [connection (hashtable-ref connections socket #f)])
+                     [connection (hashtable-ref connections socket #f)]
+                     [session (and connection (connection-session connection))])
                 (guard (ex [else (io-close socket)])
                   (case kind
                     [(1)
                      (hashtable-set! connections socket (make-connection
-                       (make-buffer #vu8() 0) (make-parser) #f))
+                       (make-buffer #vu8() 0) (make-parser) #f #f))
                      (io-read socket)]
                     [(2)
-                     (let* ([buffer (connection-buffer connection)]
+                     (if session
+                         ((io-session-read session) (vector-ref event 3))
+                         (let* ([buffer (connection-buffer connection)]
                             [parsed
                              (guard (ex [else 'invalid])
                                (buffer-append! buffer (vector-ref event 3))
@@ -451,15 +470,17 @@
                           (connection-on-write-set! connection
                             (send-response socket #f "HTTP/1.1" (response "Bad Request" 400)))]
                          [else
-                          (let ([request (vector-ref parsed 0)])
-                            (connection-on-write-set! connection
-                              (send-response socket request (vector-ref parsed 1)
-                                (handle-request handler request))))]))]
+                          (connection-on-write-set! connection
+                            (start-response socket connection parsed handler))])))]
                     [(3) (io-close socket)]
                     [(4)
-                     (if (negative? status)
-                         (io-close socket)
-                         (let ([callback (connection-on-write connection)])
-                           (when callback (connection-on-write-set! connection (callback)))))]
-                    [(5) (hashtable-delete! connections socket)])))
+                     (cond
+                       [(negative? status) (io-close socket)]
+                       [session ((io-session-write session))]
+                       [else
+                        (let ([callback (connection-on-write connection)])
+                          (when callback (connection-on-write-set! connection (callback))))])]
+                    [(5)
+                     (hashtable-delete! connections socket)
+                     (when session ((io-session-close session)))])))
               (loop))))))))

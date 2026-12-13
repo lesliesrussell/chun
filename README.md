@@ -57,7 +57,7 @@ sudo install chun-$v-$t/chun /usr/local/bin/
 You need Rust (stable) and Chez Scheme **10.4.1** exactly. chun embeds that
 version.
 
-- macOS: `brew install chezscheme sqlite libuv rust just`
+- macOS: `brew install chezscheme sqlite libuv openssl@3 rust just`
 - Linux: build in the Alpine image in `ci/musl-builder.Containerfile`
   (`just builder-image`). That is how the static binaries are made.
 
@@ -72,6 +72,7 @@ that contains `scheme.h` and `libkernel.a`, and `CHUN_CHEZ` to the
 Set `CHUN_SQLITE_PREFIX` if the SQLite headers and static archive are
 under a custom build prefix.
 Use `CHUN_LIBUV_PREFIX` for a custom libuv build prefix.
+Use `CHUN_OPENSSL_PREFIX` for a custom OpenSSL 3 build prefix.
 
 ## Commands
 
@@ -215,6 +216,27 @@ and returns `#f` to end the stream.
 With HTTP and libuv, the local arm64 release binary is 13.56 MB on macOS
 and 22.42 MB on Linux. A generated Linux demo is 8.0 MB and runs in
 `scratch` with no shared libraries.
+
+### WebSocket
+
+```scheme
+(import (chezscheme) (chun http) (chun websocket))
+
+(define rooms (make-websocket-rooms))
+(serve
+  (lambda (request)
+    (websocket-upgrade request
+      (cons 'rooms rooms)
+      (cons 'open (lambda (socket) (websocket-subscribe! socket "chat")))
+      (cons 'message
+        (lambda (socket message) (websocket-publish! rooms "chat" message))))))
+```
+
+The message callback receives strings for text frames and bytevectors for
+binary frames. The optional close callback receives the socket, code and
+reason. `websocket-send!` returns `#f` when its bounded send queue is full
+or the connection is closing. Supply a `drain` callback to resume sending
+once the queue empties. Ping frames receive automatic pong replies.
 
 ## Tests
 

@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Chez Scheme and just
         run: |
-          brew install chezscheme just sqlite libuv
+          brew install chezscheme just sqlite libuv openssl@3
           chez --version
       - name: Rust toolchain
         run: rustup component add rustfmt clippy
@@ -77,5 +77,5 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - run: brew install chezscheme just sqlite libuv
+      - run: brew install chezscheme just sqlite libuv openssl@3
       - run: just test-network

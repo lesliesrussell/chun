@@ -746,3 +746,21 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
 - The libuv archive and headers come from Alpine or Homebrew, following the
   SQLite packaging approach. See https://docs.libuv.org/en/v1.x/loop.html
   and https://www.rfc-editor.org/rfc/rfc9112 for the underlying contracts.
+
+## D22. WebSocket upgrades from HTTP handlers [decided]
+
+- Upgrade descriptors switch an existing TCP connection over to a WebSocket
+  session once the HTTP handshake write completes. The session gets any
+  bytes received after the HTTP request, so a frame is not lost when the
+  handshake and the frame arrive together.
+- The WebSocket handshake uses OpenSSL's SHA1 and Base64 functions over the
+  RFC 6455 challenge, which is a protocol identifier and provides no
+  authentication. Application authentication and Origin checks belong in the
+  HTTP handler. The OpenSSL crypto archive is statically linked.
+- Scheme validates masking, frame lengths, control frames, text UTF-8 and
+  fragmented messages. Ping/pong and close frames are handled by the session
+  while the application receives complete text and binary messages.
+- A 1 MiB per-session queue and write completions provide backpressure.
+  Individual sends report admission; room publication reports the count
+  admitted, including the sender when subscribed. Room tables are explicit
+  Scheme objects, and closing a connection removes all its subscriptions.

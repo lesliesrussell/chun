@@ -1,6 +1,8 @@
 /* Register the static runtime's native entry points with Chez. */
 #include "scheme.h"
 #include <sqlite3.h>
+#include <openssl/evp.h>
+#include <openssl/sha.h>
 #include "chun_uv.inc"
 
 static int authorize(void *unused, int action, const char *name,
@@ -68,5 +70,7 @@ void chun_register_native(void) {
   REGISTER(chun_uv_write);
   REGISTER(chun_uv_close);
   REGISTER(uv_strerror);
+  REGISTER(SHA1);
+  REGISTER(EVP_EncodeBlock);
 #undef REGISTER
 }
