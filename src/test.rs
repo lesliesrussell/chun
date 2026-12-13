@@ -108,9 +108,10 @@ pub fn main(args: &[String]) -> i32 {
         extra.push(p.root.join("test"));
     }
     let lock = project::lock(&p.state_dir()); // chun-01y: until imports are compiled
-    let dirs = p.library_dirs(&p.state_dir().join("obj"), &extra);
+    let objdir = p.state_dir().join("obj");
+    let dirs = p.library_dirs(&objdir, &extra);
     project::prune_stale_objects(&dirs); // chun-icx
-    let lib_args = project::lib_args(&dirs);
+    let lib_args = project::lib_args(&dirs, &objdir);
     let exe = std::env::current_exe()
         .unwrap_or_else(|e| fail(&format!("cannot locate the chun binary: {e}"), None));
 

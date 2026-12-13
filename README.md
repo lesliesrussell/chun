@@ -146,6 +146,24 @@ R7RS `define-library` files (`.sld`) work too. chun converts them for
 Chez before each run. A program that imports `(scheme base)` and friends
 needs the R7RS package: `chun add akku-r7rs`.
 
+## Standard modules
+
+### JSON
+
+```scheme
+(import (chezscheme) (chun json))
+
+(let* ([request (json-parse "{\"name\":\"Chez\"}")]
+       [name (cdr (assoc "name" (json-object-entries request)))])
+  (display
+    (json-stringify
+      (make-json-object (list (cons "message" (string-append "Hello, " name)))))))
+```
+
+JSON objects hold ordered lists of string-keyed pairs. Arrays are vectors,
+booleans are Scheme booleans, and `json-null` represents null.
+`json-parse` reports malformed input with a zero-based character position.
+
 ## Tests
 
 ```scheme

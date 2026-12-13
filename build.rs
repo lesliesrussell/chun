@@ -36,7 +36,9 @@ fn main() {
     }
     for f in fs::read_dir(manifest_dir.join("runtime")).unwrap() {
         let p = f.unwrap().path();
-        stage(&p, &out.join(p.file_name().unwrap()));
+        if p.is_file() {
+            stage(&p, &out.join(p.file_name().unwrap()));
+        }
     }
     // chun-7ml: on musl, chun ships musl's static libc and start files so
     // `chun build` outputs are fully static on any distro.

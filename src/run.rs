@@ -30,13 +30,20 @@ pub fn main(args: &[String]) -> i32 {
         Some(p) => p.state_dir(),
         None => standalone_dirs(&file)[0].1.clone(),
     });
-    let dirs = match &project {
-        Some(p) => p.library_dirs(&p.state_dir().join("obj"), &[]),
-        None => standalone_dirs(&file),
+    let (dirs, objdir) = match &project {
+        Some(p) => {
+            let objdir = p.state_dir().join("obj");
+            (p.library_dirs(&objdir, &[]), objdir)
+        }
+        None => {
+            let dirs = standalone_dirs(&file);
+            let objdir = dirs[0].1.clone();
+            (dirs, objdir)
+        }
     };
     project::prune_stale_objects(&dirs); // chun-icx
     let mut dargs = vec!["run".to_string()];
-    dargs.extend(project::lib_args(&dirs));
+    dargs.extend(project::lib_args(&dirs, &objdir));
     // chun-01y
     use std::os::fd::IntoRawFd;
     dargs.extend([

@@ -144,7 +144,7 @@ pub fn main(args: &[String]) -> i32 {
     let _lock = project::lock(&p.state_dir()); // chun-01y
     let dirs = p.library_dirs(&objdir, &[]);
     project::prune_stale_objects(&dirs); // chun-icx
-    dargs.extend(project::lib_args(&dirs));
+    dargs.extend(project::lib_args(&dirs, &objdir));
     dargs.extend(["--".into(), s(&p.entry), s(&objdir), s(&app)]);
     let code = chez::run_driver(&dargs);
     if code != 0 {
@@ -311,7 +311,7 @@ fn ensure_toolchain() -> PathBuf {
     dir
 }
 
-fn write_if_changed(path: &Path, bytes: &[u8]) {
+pub(crate) fn write_if_changed(path: &Path, bytes: &[u8]) {
     if fs::read(path).is_ok_and(|cur| cur == bytes) {
         return;
     }

@@ -7,6 +7,10 @@ until 1.0, a minor version may change behaviour.
 The release workflow publishes the section whose heading matches the tag as the
 release notes, so every release needs one here before it is tagged.
 
+## [Unreleased]
+
+- Added the built-in `(chun json)` module for parsing and serializing JSON.
+
 ## [0.1.0] - 2026-12-13
 
 First preview. chun is a single-binary toolchain for Chez Scheme: it carries

@@ -686,3 +686,19 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
 - **Not signed or notarized.** macOS quarantines a downloaded binary.
   Homebrew avoids that for macOS users. Signing needs an Apple Developer
   account, and is not part of 0.1.0.
+
+## D19. Embedded standard libraries and JSON [decided]
+
+- Standard library sources ship inside chun. Run, test and build materialize
+  them under the active object root while holding the existing compile lock.
+  Chez compiles them through its normal import machinery, so a build can use
+  whole-program optimization, include just the libraries it needs, and keep
+  working with the petite launcher. The existing test-reporting library
+  remains registered in the driver boot image.
+- JSON is implemented in Scheme. A dedicated reader enforces JSON syntax and
+  reports zero-based character offsets. Arrays are vectors and objects wrap
+  ordered lists of string-keyed pairs, preserving member order and duplicate
+  keys. Booleans use Scheme booleans and the symbol `null` represents JSON
+  null. Integers are exact and decimal and exponent forms use Chez flonums.
+  The parser rejects numeric overflow and unpaired UTF-16 surrogate escapes.
+  Parsing and serialization cap nesting at 512 levels.

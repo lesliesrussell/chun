@@ -455,9 +455,18 @@ pub fn lock(dir: &Path) -> fs::File {
 }
 
 /// Driver arguments for a set of library dirs.
-pub fn lib_args(dirs: &[(PathBuf, PathBuf)]) -> Vec<String> {
+pub fn lib_args(dirs: &[(PathBuf, PathBuf)], obj_root: &Path) -> Vec<String> {
+    let sources = obj_root.join("stdlib-src");
+    let objects = obj_root.join("stdlib-obj");
+    let chun = sources.join("chun");
+    fs::create_dir_all(&chun)
+        .unwrap_or_else(|e| crate::fail(&format!("cannot create {}: {e}", chun.display()), None));
+    crate::build::write_if_changed(
+        &chun.join("json.sls"),
+        include_bytes!("../runtime/stdlib/chun/json.sls"),
+    );
     let mut a = Vec::new();
-    for (s, o) in dirs {
+    for (s, o) in std::iter::once(&(sources, objects)).chain(dirs) {
         a.push("--lib".into());
         a.push(s.display().to_string());
         a.push(o.display().to_string());
