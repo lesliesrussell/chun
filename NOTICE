@@ -3,6 +3,9 @@ Copyright 2026 Leslie Russell
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+The chun binary also embeds SQLite, which is in the public domain
+(https://sqlite.org/copyright.html).
+
 The chun binary embeds the Chez Scheme 10.4.1 runtime and compiler, which
 carry their own notice, reproduced here as Apache 2.0 section 4(d) requires:
 

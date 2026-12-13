@@ -57,7 +57,7 @@ sudo install chun-$v-$t/chun /usr/local/bin/
 You need Rust (stable) and Chez Scheme **10.4.1** exactly. chun embeds that
 version.
 
-- macOS: `brew install chezscheme rust just`
+- macOS: `brew install chezscheme sqlite rust just`
 - Linux: build in the Alpine image in `ci/musl-builder.Containerfile`
   (`just builder-image`). That is how the static binaries are made.
 
@@ -69,6 +69,8 @@ cargo install --path .           # or put it on your PATH
 If chun's build can't find Chez, set `CHUN_CHEZ_LIB` to the directory
 that contains `scheme.h` and `libkernel.a`, and `CHUN_CHEZ` to the
 `scheme` executable.
+Set `CHUN_SQLITE_PREFIX` if the SQLite headers and static archive are
+under a custom build prefix.
 
 ## Commands
 
@@ -163,6 +165,30 @@ needs the R7RS package: `chun add akku-r7rs`.
 JSON objects hold ordered lists of string-keyed pairs. Arrays are vectors,
 booleans are Scheme booleans, and `json-null` represents null.
 `json-parse` reports malformed input with a zero-based character position.
+
+### SQLite
+
+```scheme
+(import (chezscheme) (chun sqlite))
+
+(let ([db (sqlite-open "api.sqlite")])
+  (sqlite-execute db "create table if not exists note (body text)")
+  (sqlite-transaction db
+    (lambda () (sqlite-execute db "insert into note values (?)" "Hello, Chez")))
+  (write (sqlite-execute db "select body from note"))
+  (sqlite-close db))
+```
+
+Each result row is an association list keyed by column name. SQLite blobs
+are bytevectors and SQL NULL is `sqlite-null`. For repeated queries use
+`sqlite-prepare`, `sqlite-bind!`, and `sqlite-query`, then
+`sqlite-finalize` before closing the database. Transactions commit when
+the thunk returns and roll back when it exits early. SQLite calls run
+synchronously. SQLite works with `chun build --petite`.
+
+On macOS arm64, the local release build with JSON and SQLite is 13.24 MB
+compared with 10.31 MB for the local 0.1.0 release. SQLite is in the
+generated executable as well, including programs that never open a database.
 
 ## Tests
 

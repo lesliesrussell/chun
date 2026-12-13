@@ -702,3 +702,23 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
   null. Integers are exact and decimal and exponent forms use Chez flonums.
   The parser rejects numeric overflow and unpaired UTF-16 surrogate escapes.
   Parsing and serialization cap nesting at 512 levels.
+
+## D20. Synchronous SQLite and static native entry points [decided]
+
+- Both chun and its generated executables link the same SQLite archive.
+  Source builds use Alpine's sqlite-dev/sqlite-static packages and Homebrew's
+  sqlite formula, with CHUN_SQLITE_PREFIX for alternate build prefixes.
+  The Chez heap-init hook registers the FFI entry points by name. A small C
+  archive holds that registration and the C-only SQLite macros. The app
+  launcher still compiles without platform headers. See the upstream SQLite
+  public domain dedication at https://sqlite.org/copyright.html.
+- SQLite is synchronous on the Scheme caller. Connections disable auxiliary
+  SQLite workers through SQLITE_LIMIT_WORKER_THREADS and disallow setting
+  PRAGMA threads, so running a query never starts a separate I/O worker.
+- Scheme records track open database and statement handles. Closing with
+  live statements is an error, so callers can finalize them and retry.
+  Statements carry one SQL command, bind positional values with copies and
+  reset after every query. Results are lists of rows with ordered column-name
+  pairs, preserving duplicate column names. Database text preserves embedded
+  NULs. Transactions use BEGIN/COMMIT with unwind cleanup and reject nesting.
+- Both default and petite launchers register the same native functions.

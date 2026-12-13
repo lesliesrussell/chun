@@ -12,10 +12,15 @@ static SCHEME_BOOT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scheme.boo
 static DRIVER_BOOT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/driver.boot"));
 
 unsafe extern "C" {
+    fn chun_register_native();
     fn Sscheme_init(abnormal_exit: Option<extern "C" fn()>);
     fn Sregister_boot_file_bytes(name: *const c_char, data: *mut c_void, len: isize);
     fn Sbuild_heap(exec: *const c_char, custom_init: Option<extern "C" fn()>);
     fn Sscheme_start(argc: c_int, argv: *const *const c_char) -> c_int;
+}
+
+extern "C" fn register_native() {
+    unsafe { chun_register_native() }
 }
 
 /// Boots Chez with chun's driver and runs `args` through it (see
@@ -51,7 +56,7 @@ pub fn run_driver(args: &[String]) -> i32 {
                 bytes.len() as isize,
             );
         }
-        Sbuild_heap(std::ptr::null(), None);
+        Sbuild_heap(std::ptr::null(), Some(register_native));
         Sscheme_start(ptrs.len() as c_int, ptrs.as_ptr())
     }
 }

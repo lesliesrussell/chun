@@ -13,6 +13,14 @@ use std::process::Command;
 
 static TOOLCHAIN: &[(&str, &[u8])] = &[
     (
+        "libchun-native.a",
+        include_bytes!(concat!(env!("OUT_DIR"), "/libchun-native.a")),
+    ),
+    (
+        "libsqlite3.a",
+        include_bytes!(concat!(env!("OUT_DIR"), "/libsqlite3.a")),
+    ),
+    (
         "libkernel.a",
         include_bytes!(concat!(env!("OUT_DIR"), "/libkernel.a")),
     ),
@@ -196,6 +204,8 @@ pub fn main(args: &[String]) -> i32 {
         .arg(tc.join("musl-crti.o"))
         .arg(tc.join("app_main.c"))
         .arg(&blobs)
+        .arg(tc.join("libchun-native.a"))
+        .arg(tc.join("libsqlite3.a"))
         .arg(tc.join("libkernel.a"))
         .arg(tc.join("liblz4.a"))
         .arg(tc.join("libz.a"))
@@ -208,6 +218,8 @@ pub fn main(args: &[String]) -> i32 {
     } else {
         cmd.arg(tc.join("app_main.c"))
             .arg(&blobs)
+            .arg(tc.join("libchun-native.a"))
+            .arg(tc.join("libsqlite3.a"))
             .arg(tc.join("libkernel.a"))
             .arg(tc.join("liblz4.a"))
             .arg(tc.join("libz.a"))

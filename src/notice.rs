@@ -40,6 +40,7 @@ KEEP THIS FILE WITH THE EXECUTABLE.\n\n",
     --petite), under the Apache License 2.0.
   * LZ4 (BSD 2-Clause) and zlib (zlib license), compiled into that runtime.
   * Code generated with Nanopass (MIT) and Unicode data (Unicode License v3).
+  * SQLite (public domain, https://sqlite.org/copyright.html), linked statically.
 "#;
     for e in extras {
         s += &format!("  * {}\n", e.summary);

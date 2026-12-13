@@ -465,6 +465,10 @@ pub fn lib_args(dirs: &[(PathBuf, PathBuf)], obj_root: &Path) -> Vec<String> {
         &chun.join("json.sls"),
         include_bytes!("../runtime/stdlib/chun/json.sls"),
     );
+    crate::build::write_if_changed(
+        &chun.join("sqlite.sls"),
+        include_bytes!("../runtime/stdlib/chun/sqlite.sls"),
+    );
     let mut a = Vec::new();
     for (s, o) in std::iter::once(&(sources, objects)).chain(dirs) {
         a.push("--lib".into());

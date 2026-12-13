@@ -58,6 +58,7 @@ fn main() {
         }
     }
     compile_runtime(&chez, &out);
+    compile_native(&out);
     // chun-il6: start-up boot file for `chun build` outputs.
     let launcher = out.join("launcher.boot");
     let script = format!(
@@ -84,7 +85,7 @@ fn main() {
         lib.file_name().unwrap().to_string_lossy()
     );
     println!("cargo:rustc-link-search=native={}", out.display());
-    for l in ["kernel", "lz4", "z"] {
+    for l in ["chun-native", "sqlite3", "kernel", "lz4", "z"] {
         println!("cargo:rustc-link-lib=static={l}");
     }
     if env::var("CARGO_CFG_TARGET_ENV").unwrap() == "musl" {
@@ -107,6 +108,49 @@ fn main() {
     };
     for l in sys {
         println!("cargo:rustc-link-lib=dylib={l}");
+    }
+}
+
+fn compile_native(out: &Path) {
+    println!("cargo:rerun-if-env-changed=CHUN_SQLITE_PREFIX");
+    let prefix = env::var_os("CHUN_SQLITE_PREFIX")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+                PathBuf::from("/opt/homebrew/opt/sqlite")
+            } else {
+                PathBuf::from("/usr")
+            }
+        });
+    let sqlite = prefix.join("lib/libsqlite3.a");
+    println!("cargo:rerun-if-changed={}", sqlite.display());
+    if !sqlite.is_file() {
+        die(&format!(
+            "{} is missing; install Homebrew sqlite or Alpine sqlite-dev and sqlite-static, or set CHUN_SQLITE_PREFIX",
+            sqlite.display()
+        ));
+    }
+    stage(&sqlite, &out.join("libsqlite3.a"));
+    let object = out.join("chun_native.o");
+    let status = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        .args(["-O2", "-fPIC", "-c", "-I"])
+        .arg(out)
+        .arg("-I")
+        .arg(prefix.join("include"))
+        .arg(out.join("chun_native.c"))
+        .arg("-o")
+        .arg(&object)
+        .status();
+    if !status.is_ok_and(|s| s.success()) {
+        die("cannot compile native runtime; install the SQLite headers or set CHUN_SQLITE_PREFIX");
+    }
+    let status = Command::new(env::var_os("AR").unwrap_or_else(|| "ar".into()))
+        .arg("crs")
+        .arg(out.join("libchun-native.a"))
+        .arg(object)
+        .status();
+    if !status.is_ok_and(|s| s.success()) {
+        die("cannot archive native runtime");
     }
 }
 

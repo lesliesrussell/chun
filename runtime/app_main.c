@@ -26,11 +26,14 @@ static ptr chun_app_bytes(void) {
 
 static const char *chun_app_name(void) { return exe_name; }
 
+extern void chun_register_native(void);
+
 /* Runs once the heap exists, before boot code. Sforeign_symbol crashes if
  * called before Sbuild_heap (DECISIONS.md D1). */
 static void register_symbols(void) {
   Sforeign_symbol("chun_app_bytes", (void *)chun_app_bytes);
   Sforeign_symbol("chun_app_name", (void *)chun_app_name);
+  chun_register_native();
 }
 
 static void reg(const char *name, const unsigned char *start, const unsigned char *end) {
