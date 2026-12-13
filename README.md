@@ -27,10 +27,15 @@ Release binaries are not published yet (see "Building from source"). The
 plan:
 
 - **macOS:** `brew install <tap>/chun`. Homebrew builds chun for your
-  macOS version.
-- **Linux:** a static binary (`chun-linux-x64.tar.gz`,
-  `chun-linux-arm64.tar.gz`) that runs on any distribution. Unpack it and
-  put `chun` on your `PATH`.
+  macOS version. The release also has
+  `chun-<version>-aarch64-apple-darwin.tar.gz`, built on macOS 15, which
+  needs macOS 15 or newer on Apple Silicon.
+- **Linux:** a static binary
+  (`chun-<version>-x86_64-unknown-linux-musl.tar.gz`,
+  `chun-<version>-aarch64-unknown-linux-musl.tar.gz`) that runs on any
+  distribution. Check it against `SHA256SUMS`, unpack it and put `chun` on
+  your `PATH`.
+<!-- chun-ktf.4 -->
 
 ### Building from source
 

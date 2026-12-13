@@ -1,0 +1,48 @@
+<!-- chun-ktf.4 -->
+# Changelog
+
+All notable changes to chun. Versions follow [Semantic Versioning](https://semver.org);
+until 1.0, a minor version may change behaviour.
+
+The release workflow publishes the section whose heading matches the tag as the
+release notes, so every release needs one here before it is tagged.
+
+## [0.1.0] - unreleased
+
+First preview. chun is a single-binary toolchain for Chez Scheme: it carries
+Chez Scheme 10.4.1 inside it, so you don't need Chez installed.
+
+### Commands
+
+- `chun init`: create a project with `chun.toml`, an entry program, a library
+  and a test.
+- `chun run`: run a program. Imported libraries are compiled once and cached
+  in `.chun/`. Outside a project, `chun run file.ss` works too.
+- `chun test`: run every `*.test.ss` file in parallel, with filters.
+- `chun build`: compile the whole program into one executable, with a
+  `<name>.NOTICE` file holding the notices to ship with it.
+- `chun run --watch` and `chun test --watch`: rerun when a source file,
+  `chun.toml` or `chun.lock` changes.
+- `chun add`, `chun install`, `chun remove`, `chun update`: packages from the
+  Akku index. The index signature is checked with GPG keys built into chun,
+  and each package against its SHA-256 from the index. Versions are resolved
+  deterministically and recorded in `chun.lock`.
+- `chun build --petite`: leave the compiler out of the executable, for a
+  smaller file. At run time `eval` uses the interpreter and `compile` raises
+  an error.
+
+### Platforms
+
+- **Linux** x86_64 and arm64: fully static binaries (musl) that run on any
+  distribution. Programs that `chun build` makes are static too.
+- **macOS** Apple Silicon. The release archive is built on macOS 15 and
+  needs macOS 15 or newer. Homebrew builds chun for your own macOS version.
+- Intel macOS and Windows are not supported.
+
+### Also
+
+- R7RS libraries (`.sld`), in packages and in your own project, are converted
+  for Chez automatically.
+- A `[registry]` section in `chun.toml` points chun at another index and key.
+- Concurrent chun commands in one project are safe: they take a project lock,
+  and compiled objects are written atomically.

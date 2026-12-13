@@ -650,3 +650,39 @@ GitHub Actions (chun-ktf.3, 2026-12-12), in `.github/workflows/ci.yml`.
 - **First green run:**
   https://github.com/lesliesrussell/chun/actions/runs/49049970833
 
+
+## D18. Release pipeline [decided]
+
+<!-- chun-ktf.4 -->
+GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
+
+- **Trigger:** pushing a `v*` tag. A manual run (workflow_dispatch) is a
+  dry run: it does everything except publish, and keeps the archives as
+  workflow artifacts.
+- **Gate first:** the tag must be `v<Cargo.toml version>`, and CHANGELOG.md
+  must have a dated `## [X.Y.Z] - YYYY-MM-DD` section. That section becomes
+  the release notes (`ci/release-notes.sh`). So the release commit sets the
+  date, and an "unreleased" heading can't be shipped by accident.
+- **Targets:** Rust triples, so names are unambiguous and match what
+  Homebrew and installers expect: `aarch64-apple-darwin`,
+  `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`. Each target is
+  built on a native runner. The release job reruns the tests (`just check`,
+  or `just test-linux` plus `just e2e-linux`) instead of trusting an
+  earlier CI run.
+- **Archive:** `chun-VERSION-TARGET.tar.gz` holds one directory with `chun`,
+  NOTICE, LICENSE, README.md and THIRD-PARTY-LICENSES (cargo-about, D12),
+  owned by root and not the build user. Each has a `.sha256`, and the
+  release also carries a combined `SHA256SUMS` (`ci/package.sh`).
+- **Smoke test:** before upload, each archive is checked against its
+  checksum and its file list, then the unpacked `chun` runs
+  `init`, `run`, `test` and `build` with no Chez on PATH (`ci/smoke.sh`). On
+  macOS, Homebrew's Chez is unlinked first.
+- **0.x is a GitHub prerelease.** The macOS archive is built on
+  `macos-15`, so it needs macOS 15 or newer (D15). Homebrew (chun-ktf.5)
+  builds from source instead. The macOS smoke test fails if `chun` or the
+  program it builds links anything outside `/usr/lib` and `/System`.
+- **A manual run never publishes,** even when started on a tag: publishing
+  needs a tag push event.
+- **Not signed or notarized.** macOS quarantines a downloaded binary.
+  Homebrew avoids that for macOS users. Signing needs an Apple Developer
+  account, and is not part of 0.1.0.

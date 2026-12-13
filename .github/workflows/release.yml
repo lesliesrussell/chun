@@ -1,0 +1,145 @@
+# chun-ktf.4
+# On a version tag (v*): check the tag against Cargo.toml and CHANGELOG.md,
+# test and build chun for macOS arm64 and static Linux x86_64 and arm64,
+# package each with NOTICE, LICENSE, THIRD-PARTY-LICENSES and README, smoke
+# test the packaged binary, then publish the archives and SHA256SUMS as a
+# GitHub release whose notes are the CHANGELOG section.
+# Run by hand (workflow_dispatch) it is a dry run: everything but publishing,
+# with the archives kept as workflow artifacts.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Tag, version and changelog
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" = push ] && [ "$REF_TYPE" = tag ]; then
+            TAG="$REF_NAME" ci/release-notes.sh --dated
+          else
+            ci/release-notes.sh
+          fi
+
+  macos:
+    name: macOS arm64
+    needs: check
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Chez Scheme
+        run: |
+          brew install chezscheme
+          chez --version
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-about
+      - name: Rust toolchain
+        run: rustup component add rustfmt clippy
+      - name: fmt-check, lint, test, build
+        run: just check
+      - name: Package
+        run: just package aarch64-apple-darwin target/release/chun
+      - name: Smoke test the packaged binary (Chez hidden)
+        run: |
+          brew unlink chezscheme
+          ci/smoke.sh dist/chun-*-aarch64-apple-darwin.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chun-aarch64-apple-darwin
+          path: dist/chun-*.tar.gz*
+          if-no-files-found: error
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: check
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ENGINE: docker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-about
+      - uses: docker/setup-buildx-action@v3
+      - name: Builder image (Alpine, musl, Chez 10.4.1, Rust)
+        uses: docker/build-push-action@v6
+        with:
+          context: ci
+          file: ci/musl-builder.Containerfile
+          tags: chun-musl-builder:latest
+          load: true
+          cache-from: type=gha,scope=builder-${{ matrix.arch == 'aarch64' && 'arm64' || 'x86_64' }}
+      - name: Test suite on Linux
+        run: just test-linux
+      - name: End-to-end, static binaries
+        run: just e2e-linux
+      - name: Build the static binary
+        run: just build-linux
+      - name: Package
+        run: just package ${{ matrix.arch }}-unknown-linux-musl dist/linux-${{ matrix.arch }}/chun
+      - name: Smoke test the packaged binary
+        run: ci/smoke.sh dist/chun-*-${{ matrix.arch }}-unknown-linux-musl.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chun-${{ matrix.arch }}-unknown-linux-musl
+          path: dist/chun-*.tar.gz*
+          if-no-files-found: error
+
+  publish:
+    name: Publish the GitHub release
+    needs: [macos, linux]
+    # A manual run is a dry run even when started on a tag.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: chun-*
+          merge-multiple: true
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          ls -l
+          n=$(ls chun-*.tar.gz | wc -l)
+          [ "$n" -eq 3 ] || { echo "error: expected 3 archives, found $n" >&2; exit 1; }
+          cat chun-*.tar.gz.sha256 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ci/release-notes.sh --dated > notes.md
+          version=${TAG#v}
+          flags=()
+          case "$version" in 0.*) flags=(--prerelease) ;; esac
+          gh release create "$TAG" --verify-tag "${flags[@]}" \
+            --title "chun $version" --notes-file notes.md \
+            dist/chun-*.tar.gz dist/SHA256SUMS

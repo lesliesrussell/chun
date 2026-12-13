@@ -42,6 +42,20 @@ release: build licenses
     cp -f target/release/chun NOTICE LICENSE dist/
     @ls -l dist
 
+# chun-ktf.4
+# Build the static Linux chun in the musl builder image into dist/linux-<uname -m>/chun; arch=amd64|arm64, default native
+[group('build')]
+build-linux arch='':
+    mkdir -p dist
+    {{ engine }} volume create chun-cargo-target-musl{{ if arch == '' { '' } else { '-' + arch } }} >/dev/null 2>&1 || true
+    {{ engine }} run {{ if arch == '' { '' } else { '--platform linux/' + arch } }} --rm -v "{{ justfile_directory() }}":/src:ro -v chun-cargo-target-musl{{ if arch == '' { '' } else { '-' + arch } }}:/target -v "{{ justfile_directory() }}/dist":/out chun-musl-builder:latest{{ if arch == '' { '' } else { '-' + arch } }} bash -euo pipefail -c 'd=/out/linux-$(uname -m); mkdir -p $d && cd /src && CARGO_TARGET_DIR=/target cargo build --release -q && cp /target/release/chun $d/chun && if readelf -lW $d/chun | grep -q INTERP || readelf -dW $d/chun | grep -q NEEDED; then echo "error: $d/chun is not static" >&2; exit 1; fi && echo "$d/chun: static"'
+
+# chun-ktf.4
+# Release archive + .sha256 in dist/ for one target (e.g. `just package aarch64-apple-darwin target/release/chun`)
+[group('build')]
+package target bin: licenses
+    ci/package.sh {{ target }} {{ bin }}
+
 # Run the test suite (pass args through, e.g. `just test run_`)
 [group('verify')]
 test *args:
