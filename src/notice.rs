@@ -9,6 +9,8 @@ const LZ4: &str = include_str!("../third_party/chez-scheme/LICENSE.lz4");
 const ZLIB: &str = include_str!("../third_party/chez-scheme/LICENSE.zlib");
 const NANOPASS: &str = include_str!("../third_party/chez-scheme/LICENSE.nanopass");
 const UNICODE: &str = include_str!("../third_party/chez-scheme/LICENSE.unicode");
+const LIBUV: &str = include_str!("../third_party/libuv/LICENSE");
+const LIBUV_EXTRA: &str = include_str!("../third_party/libuv/LICENSE-extra");
 
 /// An extra statically linked component (e.g. musl libc on Linux).
 pub struct Extra {
@@ -41,6 +43,7 @@ KEEP THIS FILE WITH THE EXECUTABLE.\n\n",
   * LZ4 (BSD 2-Clause) and zlib (zlib license), compiled into that runtime.
   * Code generated with Nanopass (MIT) and Unicode data (Unicode License v3).
   * SQLite (public domain, https://sqlite.org/copyright.html), linked statically.
+  * libuv (MIT, with additional notices for bundled code), linked statically.
 "#;
     for e in extras {
         s += &format!("  * {}\n", e.summary);
@@ -77,6 +80,8 @@ If you rename the executable, keep this file with it under any name.
         ("zlib", ZLIB),
         ("Nanopass framework (MIT)", NANOPASS),
         ("Unicode data (Unicode License v3)", UNICODE),
+        ("libuv (MIT)", LIBUV),
+        ("libuv additional notices", LIBUV_EXTRA),
     ];
     for e in extras {
         parts.push((e.title, e.license));

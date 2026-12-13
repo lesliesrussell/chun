@@ -12,3 +12,4 @@ RUN mkdir -p /usr/src && curl -fsSL https://github.com/cisco/ChezScheme/releases
 RUN rustup-init -y -q --profile minimal --default-toolchain stable
 ENV PATH=/root/.cargo/bin:/opt/chez/bin:$PATH \
     CHUN_CHEZ=/opt/chez/bin/scheme
+RUN apk add --no-cache libuv-dev libuv-static >/dev/null

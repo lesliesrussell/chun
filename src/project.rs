@@ -461,14 +461,24 @@ pub fn lib_args(dirs: &[(PathBuf, PathBuf)], obj_root: &Path) -> Vec<String> {
     let chun = sources.join("chun");
     fs::create_dir_all(&chun)
         .unwrap_or_else(|e| crate::fail(&format!("cannot create {}: {e}", chun.display()), None));
-    crate::build::write_if_changed(
-        &chun.join("json.sls"),
-        include_bytes!("../runtime/stdlib/chun/json.sls"),
-    );
-    crate::build::write_if_changed(
-        &chun.join("sqlite.sls"),
-        include_bytes!("../runtime/stdlib/chun/sqlite.sls"),
-    );
+    let libraries: &[(&str, &[u8])] = &[
+        (
+            "json.sls",
+            include_bytes!("../runtime/stdlib/chun/json.sls"),
+        ),
+        (
+            "sqlite.sls",
+            include_bytes!("../runtime/stdlib/chun/sqlite.sls"),
+        ),
+        ("io.sls", include_bytes!("../runtime/stdlib/chun/io.sls")),
+        (
+            "http.sls",
+            include_bytes!("../runtime/stdlib/chun/http.sls"),
+        ),
+    ];
+    for (name, source) in libraries {
+        crate::build::write_if_changed(&chun.join(name), source);
+    }
     let mut a = Vec::new();
     for (s, o) in std::iter::once(&(sources, objects)).chain(dirs) {
         a.push("--lib".into());

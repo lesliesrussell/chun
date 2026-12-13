@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Chez Scheme
         run: |
-          brew install chezscheme sqlite
+          brew install chezscheme sqlite libuv
           chez --version
       - uses: taiki-e/install-action@v2
         with:

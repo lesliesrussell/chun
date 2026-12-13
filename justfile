@@ -34,6 +34,7 @@ licenses:
     @command -v cargo-about >/dev/null || { echo "error: cargo-about is not installed" >&2; echo "  hint: brew install cargo-about (or cargo install --locked cargo-about)" >&2; exit 1; }
     mkdir -p dist
     cargo about generate --fail -o dist/THIRD-PARTY-LICENSES about.hbs
+    cat third_party/libuv/LICENSE third_party/libuv/LICENSE-extra >> dist/THIRD-PARTY-LICENSES
 
 # chun-si4
 # Release bundle in dist/: chun, NOTICE, LICENSE and THIRD-PARTY-LICENSES

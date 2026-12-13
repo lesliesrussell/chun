@@ -1,6 +1,7 @@
 /* Register the static runtime's native entry points with Chez. */
 #include "scheme.h"
 #include <sqlite3.h>
+#include "chun_uv.inc"
 
 static int authorize(void *unused, int action, const char *name,
                      const char *value, const char *db, const char *trigger) {
@@ -54,5 +55,18 @@ void chun_register_native(void) {
   REGISTER(sqlite3_prepare_v2);
   REGISTER(sqlite3_reset);
   REGISTER(sqlite3_step);
+  REGISTER(chun_uv_listen);
+  REGISTER(chun_uv_port);
+  REGISTER(chun_uv_next);
+  REGISTER(chun_uv_kind);
+  REGISTER(chun_uv_count);
+  REGISTER(chun_uv_status);
+  REGISTER(chun_uv_stream);
+  REGISTER(chun_uv_bytes);
+  REGISTER(chun_uv_event_free);
+  REGISTER(chun_uv_read);
+  REGISTER(chun_uv_write);
+  REGISTER(chun_uv_close);
+  REGISTER(uv_strerror);
 #undef REGISTER
 }

@@ -57,7 +57,7 @@ sudo install chun-$v-$t/chun /usr/local/bin/
 You need Rust (stable) and Chez Scheme **10.4.1** exactly. chun embeds that
 version.
 
-- macOS: `brew install chezscheme sqlite rust just`
+- macOS: `brew install chezscheme sqlite libuv rust just`
 - Linux: build in the Alpine image in `ci/musl-builder.Containerfile`
   (`just builder-image`). That is how the static binaries are made.
 
@@ -71,6 +71,7 @@ that contains `scheme.h` and `libkernel.a`, and `CHUN_CHEZ` to the
 `scheme` executable.
 Set `CHUN_SQLITE_PREFIX` if the SQLite headers and static archive are
 under a custom build prefix.
+Use `CHUN_LIBUV_PREFIX` for a custom libuv build prefix.
 
 ## Commands
 
@@ -189,6 +190,31 @@ synchronously. SQLite works with `chun build --petite`.
 On macOS arm64, the local release build with JSON and SQLite is 13.24 MB
 compared with 10.31 MB for the local 0.1.0 release. SQLite is in the
 generated executable as well, including programs that never open a database.
+
+### HTTP
+
+```scheme
+(import (chezscheme) (chun http))
+
+(serve
+  (router
+    (route "GET" "/hello/:name"
+      (lambda (request)
+        (response (string-append "Hello, " (cdr (assoc "name" (request-params request))))))))
+  '(host . "0.0.0.0") '(port . 3000))
+```
+
+`serve` takes a request-to-response procedure and runs the shared I/O loop
+on the caller. The default address is `127.0.0.1:3000`. Read headers with
+`request-header`, query parameters with `request-query`, and the body as
+bytes, text, or JSON. A route can end in `*` to capture the remaining path.
+`response` accepts a string, bytevector, or producer procedure. A producer
+returns the next string or bytevector after each previous write completes,
+and returns `#f` to end the stream.
+
+With HTTP and libuv, the local arm64 release binary is 13.56 MB on macOS
+and 22.42 MB on Linux. A generated Linux demo is 8.0 MB and runs in
+`scratch` with no shared libraries.
 
 ## Tests
 

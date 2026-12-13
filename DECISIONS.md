@@ -722,3 +722,27 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
   pairs, preserving duplicate column names. Database text preserves embedded
   NULs. Transactions use BEGIN/COMMIT with unwind cleanup and reject nesting.
 - Both default and petite launchers register the same native functions.
+
+## D21. One networking loop and HTTP/1 server [decided]
+
+- libuv provides the shared TCP event loop, cross-platform readiness, and
+  write completion. It replaces separate blocking socket workers for server
+  connections and avoids distinct kqueue and Linux implementations. The
+  existing Rust package downloader is independent of application networking.
+- A small C adapter owns libuv handle/request memory and copies queued writes.
+  Scheme consumes events after uv_run returns, without calling Scheme from a
+  native callback. Reads and writes advance one operation at a time per
+  connection. Scheme owns HTTP framing and dispatch.
+- Requests use HTTP/1.0 or 1.1 with a single request per connection. Header
+  fields are ordered lowercase name/value pairs. Ambiguous body framing
+  (multiple Content-Length fields or transfer encoding plus length) is
+  rejected. Requests have a 32 KiB header limit and a 1 MiB decoded body limit.
+  Chunked request bodies are accepted, and HTTP/1.1 streams use chunked
+  encoding. HTTP/1.0 streams end with connection close.
+- Responses carry status, headers and bytes, text or a zero-argument body
+  producer. A producer advances after the previous write completion. The
+  server writes its own framing headers. Routers match in declaration order,
+  splitting paths before decoding so an escaped slash stays in its segment.
+- The libuv archive and headers come from Alpine or Homebrew, following the
+  SQLite packaging approach. See https://docs.libuv.org/en/v1.x/loop.html
+  and https://www.rfc-editor.org/rfc/rfc9112 for the underlying contracts.

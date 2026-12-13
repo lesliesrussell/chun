@@ -1,0 +1,57 @@
+(library (chun io)
+  (export io-listen io-port io-next io-read io-write io-close io-check)
+  (import (chezscheme))
+
+  (define-syntax define-ffi
+    (syntax-rules ()
+      [(_ (name symbol arguments result) ...)
+       (begin (define name (foreign-procedure symbol arguments result)) ...)]))
+
+  (define-ffi
+    (listen "chun_uv_listen" (string int void*) int)
+    (port "chun_uv_port" (void*) int)
+    (next "chun_uv_next" () void*)
+    (kind "chun_uv_kind" (void*) int)
+    (count "chun_uv_count" (void*) int)
+    (status "chun_uv_status" (void*) int)
+    (stream "chun_uv_stream" (void*) void*)
+    (bytes "chun_uv_bytes" (void*) void*)
+    (free-event "chun_uv_event_free" (void*) void)
+    (read-start "chun_uv_read" (void*) int)
+    (write-start "chun_uv_write" (void* u8* int) int)
+    (io-close "chun_uv_close" (void*) void)
+    (error-string "uv_strerror" (int) string))
+
+  (define (io-check who result)
+    (when (negative? result) (error who (error-string result)))
+    result)
+
+  (define (io-listen host port)
+    (let ([slot (foreign-alloc (foreign-sizeof 'void*))])
+      (dynamic-wind
+        (lambda () (void))
+        (lambda ()
+          (io-check 'serve (listen host port slot))
+          (foreign-ref 'void* slot 0))
+        (lambda () (foreign-free slot)))))
+
+  (define (io-port listener) (io-check 'serve (port listener)))
+  (define (io-read socket) (io-check 'http-read (read-start socket)))
+
+  (define (io-write socket bytes)
+    (io-check 'http-write (write-start socket bytes (bytevector-length bytes))))
+
+  (define (io-next)
+    (let ([event (next)])
+      (and (not (zero? event))
+           (dynamic-wind
+             (lambda () (void))
+             (lambda ()
+               (let* ([length (count event)]
+                      [data (make-bytevector length)]
+                      [address (bytes event)])
+                 (do ([index 0 (+ index 1)]) ((= index length))
+                   (bytevector-u8-set! data index
+                     (foreign-ref 'unsigned-8 address index)))
+                 (vector (kind event) (stream event) (status event) data)))
+             (lambda () (free-event event)))))))

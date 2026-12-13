@@ -1,5 +1,5 @@
 mod common;
-use common::{Sandbox, ok};
+use common::{Sandbox, chun, ok};
 
 #[test]
 fn json_ships_with_run_test_and_built_programs() {
@@ -44,5 +44,100 @@ fn sqlite_ships_with_run_test_and_built_programs() {
     ] {
         ok(&sb.chun("api", args));
         assert_eq!(ok(&sb.cmd("./build/api", "api", &[])), expected);
+    }
+}
+
+#[test]
+fn http_serves_requests_in_run_and_petite() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::process::{Child, Command, Stdio};
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
+    struct Server(Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn request(port: u16, bytes: &[u8]) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(4)))
+            .unwrap();
+        stream.write_all(bytes).unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).unwrap();
+        text
+    }
+
+    let sb = Sandbox::new("http");
+    ok(&sb.chun("", &["init", "api"]));
+    sb.write("api/test/http.test.ss", include_str!("stdlib/http.test.ss"));
+    ok(&sb.chun("api", &["test", "http.test.ss"]));
+    sb.write(
+        "api/src/main.ss",
+        r#"(import (chezscheme) (chun http))
+(define (post request)
+  (json-response
+    (vector (cdr (assoc "id" (request-params request)))
+            (cdr (assoc "q" (request-query request)))
+            (request-header request "X-Test")
+            (request-json request))))
+(define (stream request)
+  (let ([pieces (list (cdr (assoc "*" (request-params request))) "done")])
+    (response (lambda ()
+      (and (pair? pieces)
+           (let ([next (car pieces)]) (set! pieces (cdr pieces)) next))))))
+(serve (router (route "POST" "/items/:id" post) (route "GET" "/stream/*" stream))
+  '(port . 0)
+  (cons 'ready (lambda (port)
+    (call-with-output-file "ready" (lambda (out) (display port out))))))
+"#,
+    );
+    ok(&sb.chun("api", &["build", "--petite"]));
+    for (exe, args) in [(chun(), &["run"][..]), ("./build/api", &[][..])] {
+        let ready = sb.path("api/ready");
+        let _ = std::fs::remove_file(&ready);
+        let mut server = Server(
+            Command::new(exe)
+                .args(args)
+                .current_dir(sb.path("api"))
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let port = loop {
+            if let Ok(text) = std::fs::read_to_string(&ready)
+                && let Ok(port) = text.parse::<u16>()
+            {
+                break port;
+            }
+            assert_eq!(server.0.try_wait().unwrap(), None, "server exited");
+            assert!(Instant::now() < deadline, "server did not report a port");
+            sleep(Duration::from_millis(20));
+        };
+        let text = request(port, b"POST /items/a%2fb?q=x+y HTTP/1.1\r\nHost: localhost\r\nx-test: yes\r\nContent-Length: 4\r\n\r\ntrue");
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text}");
+        assert!(text.ends_with(r#"["a/b","x y","yes",true]"#), "{text}");
+        let text = request(port, b"POST /items/a?q=b HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nnull\r\n0\r\n\r\n");
+        assert!(text.ends_with(r#"["a","b",false,null]"#), "{text}");
+        let text = request(
+            port,
+            b"GET /stream/sub/path HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert!(text.contains("Transfer-Encoding: chunked\r\n"), "{text}");
+        assert!(
+            text.ends_with("8\r\nsub/path\r\n4\r\ndone\r\n0\r\n\r\n"),
+            "{text}"
+        );
+        let text = request(port, b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(text.starts_with("HTTP/1.1 404"), "{text}");
+        let text = request(port, b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n");
+        assert!(text.starts_with("HTTP/1.1 400"), "{text}");
     }
 }
