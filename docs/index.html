@@ -1,0 +1,237 @@
+<!doctype html>
+<!-- chun-ktf.7 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chun: run, test, add and build Chez Scheme</title>
+<meta name="description" content="chun is a single-binary toolchain for Chez Scheme: create a project, run it, add packages, test it, and build one executable that runs anywhere.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;700;800&family=Alumni+Sans:wght@500;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="nav">
+  <a class="wordmark" href="#top" aria-label="chun home"><span class="p">(</span>chun<span class="p">)</span></a>
+  <nav aria-label="Sections">
+    <a href="#commands">Commands</a>
+    <a href="#packages">Packages</a>
+    <a href="#tests">Tests</a>
+    <a href="https://github.com/lesliesrussell/chun#readme">Docs</a>
+    <a href="https://github.com/lesliesrussell/chun">GitHub</a>
+  </nav>
+  <a class="pill pill-ink" href="#install">Install</a>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <h1 class="sexp" aria-label="chun: run, test, add, build">
+    <span class="paren open" aria-hidden="true">(</span><span class="verbs"><a href="#run">run</a><a href="#test">test</a><a href="#add">add</a><a href="#build">build</a></span><span class="paren close" aria-hidden="true">)</span>
+  </h1>
+  <div class="hero-side">
+    <p class="badge">0.1.0 preview</p>
+    <p class="lede">chun is the whole toolchain for Chez Scheme in one binary. Start a project, run it, pull in packages, test it, and ship a single executable. Chez&nbsp;10.4.1 comes built in.</p>
+
+    <div class="install" id="install">
+      <div class="tabs" role="tablist" aria-label="Install method">
+        <button role="tab" aria-selected="true" aria-controls="tab-src" id="t-src">From source</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-brew" id="t-brew">Homebrew</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-linux" id="t-linux">Linux binary</button>
+      </div>
+      <div class="tabpanel" role="tabpanel" id="tab-src" aria-labelledby="t-src">
+        <pre class="cmd"><code>brew install chezscheme rust just
+git clone https://github.com/lesliesrussell/chun
+cd chun &amp;&amp; just build</code></pre>
+        <button class="copy" data-copy="brew install chezscheme rust just&#10;git clone https://github.com/lesliesrussell/chun&#10;cd chun &amp;&amp; just build">Copy</button>
+        <p class="note">Works today on macOS. On Linux, build inside <code>ci/musl-builder.Containerfile</code>.</p>
+      </div>
+      <div class="tabpanel" role="tabpanel" id="tab-brew" aria-labelledby="t-brew" hidden>
+        <pre class="cmd"><code>brew install lesliesrussell/chun/chun</code></pre>
+        <p class="note">Coming with the 0.1.0 release. Homebrew will build chun for your macOS version.</p>
+      </div>
+      <div class="tabpanel" role="tabpanel" id="tab-linux" aria-labelledby="t-linux" hidden>
+        <pre class="cmd"><code>tar xzf chun-linux-x64.tar.gz
+sudo mv chun /usr/local/bin/</code></pre>
+        <p class="note">Coming with the 0.1.0 release: one static binary for x64 or arm64 that runs on any distribution.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="session" aria-label="A first session">
+  <div class="term">
+    <pre><code><span class="ps">$</span> chun init hello &amp;&amp; cd hello
+Created hello in hello
+<span class="ps">$</span> chun run
+Hello, world!
+<span class="ps">$</span> chun test
+PASS  test/greet.test.ss (2 tests, 37ms)
+
+2 passed, 0 failed; 1 file, 0 not passing (0.08s)
+<span class="ps">$</span> chun build
+Built build/hello (4.2 MB)
+  ship build/hello.NOTICE with it (license notices)
+<span class="ps">$</span> ./build/hello Chez
+Hello, Chez!</code></pre>
+  </div>
+  <div class="session-copy">
+    <h2>Zero to executable in five commands.</h2>
+    <p>That is a real transcript. No Chez install, no makefile, no library paths to set. The program at the end is one file you can copy to another machine.</p>
+  </div>
+</section>
+
+<section class="commands" id="commands">
+  <h2 class="big">One binary.<br>Every job.</h2>
+
+  <article class="cmdrow" id="run">
+    <h3>run</h3>
+    <div>
+      <p>Run a program or any <code>.ss</code> file. Imported libraries compile once and stay cached, so later runs go straight to your code. Add <code>--watch</code> and it reruns every time you save.</p>
+      <ul class="chips"><li>chun run</li><li>chun run script.ss arg</li><li>chun run --watch</li></ul>
+    </div>
+  </article>
+
+  <article class="cmdrow" id="test">
+    <h3>test</h3>
+    <div>
+      <p>Finds every <code>*.test.ss</code> file and runs them in parallel. Per-test time limits, skips, focused tests, JSON output and watch mode come with it.</p>
+      <ul class="chips"><li>chun test</li><li>chun test parser --watch</li><li>chun test --json</li></ul>
+    </div>
+  </article>
+
+  <article class="cmdrow" id="add">
+    <h3>add</h3>
+    <div>
+      <p>Pulls packages from the Akku index into your project with a lockfile you commit. <code>remove</code> and <code>update</code> do what they say. Installs work offline once the lockfile is in place.</p>
+      <ul class="chips"><li>chun add chez-srfi</li><li>chun update</li><li>chun remove old-lib</li></ul>
+    </div>
+  </article>
+
+  <article class="cmdrow" id="build">
+    <h3>build</h3>
+    <div>
+      <p>Compiles the whole program, every library it imports included, into one executable. Chez rides along inside it. On Linux the result is fully static.</p>
+      <ul class="chips"><li>chun build</li><li>chun build --petite</li><li>chun build -o dist/app</li></ul>
+    </div>
+  </article>
+
+  <article class="cmdrow" id="init">
+    <h3>init</h3>
+    <div>
+      <p>Lays out a project: <code>chun.toml</code>, a program, a library and a test that passes. Everything above works in it straight away.</p>
+      <ul class="chips"><li>chun init my-app</li></ul>
+    </div>
+  </article>
+</section>
+
+<section class="anywhere">
+  <div class="anywhere-copy">
+    <h2 class="big">Runs in an empty box.</h2>
+    <p>On Linux, <code>chun build</code> links everything statically: Chez, the C library, your code. The output runs in a container with nothing in it at all, not even a shell. These lines are the real output of chun's end-to-end check.</p>
+  </div>
+  <div class="term term-light">
+    <pre><code>build/demo: static
+<span class="ps">==&gt;</span> run the executables where there is nothing else
+scratch: demo -&gt; Hello, Linux!
+alpine:3.22: demo -&gt; Hello, Linux!
+debian:trixie-slim: demo -&gt; Hello, Linux!
+chun 0.1.0 (Chez Scheme 10.4.1 ta6le)
+PASS: e2e-linux</code></pre>
+  </div>
+  <dl class="facts">
+    <div><dt>4.2 MB</dt><dd>hello world on macOS</dd></div>
+    <div><dt>2.9 MB</dt><dd>the same with <code>--petite</code></dd></div>
+    <div><dt>0</dt><dd>runtime dependencies on Linux</dd></div>
+  </dl>
+</section>
+
+<section class="split" id="packages">
+  <div class="split-copy">
+    <h2 class="big">Packages you can trust.</h2>
+    <p>chun reads the <a href="https://akkuscm.org">Akku</a> index and refuses it unless its OpenPGP signature checks out. Every download is matched against the hash in that signed index. Resolution is deterministic, so the same lockfile gives the same tree on every machine.</p>
+    <p>R7RS <code>define-library</code> code works too, in packages and in your own <code>src/</code>. chun converts it for Chez as it goes.</p>
+  </div>
+  <figure class="file">
+    <figcaption>chun.toml</figcaption>
+    <pre><code><span class="k">[package]</span>
+name = <span class="s">"hello"</span>
+version = <span class="s">"0.1.0"</span>
+entry = <span class="s">"src/main.ss"</span>
+libs = [<span class="s">"src"</span>]
+
+<span class="k">[dependencies]</span>
+chez-srfi = <span class="s">"*"</span>
+akku-r7rs = <span class="s">"*"</span>
+
+<span class="k">[registry]</span>  <span class="c"># optional: your own mirror</span>
+index = <span class="s">"https://mirror.example/Akku-index.scm"</span>
+key = <span class="s">"keys/mirror.gpg"</span></code></pre>
+  </figure>
+</section>
+
+<section class="split split-flip" id="tests">
+  <div class="split-copy">
+    <h2 class="big">Tests that just run.</h2>
+    <p>Import <code>(chun test)</code>, write <code>test</code> and <code>assert-equal</code>, and run <code>chun test</code>. Failures show the expression, what you expected and what you got. Slow tests hit a time limit instead of hanging your run.</p>
+  </div>
+  <figure class="file">
+    <figcaption>test/greet.test.ss</figcaption>
+    <pre><code>(<span class="k">import</span> (chezscheme) (chun test) (hello greet))
+
+(<span class="k">describe</span> <span class="s">"greet"</span>
+  (<span class="k">test</span> <span class="s">"greets by name"</span>
+    (assert-equal <span class="s">"Hello, Chez!"</span> (greet <span class="s">"Chez"</span>)))
+  (<span class="k">test-timeout</span> 100 <span class="s">"is quick"</span>
+    (assert-true (string? (greet <span class="s">"you"</span>))))
+  (<span class="k">test-skip</span> <span class="s">"speaks French"</span>
+    (assert-equal <span class="s">"Salut, Chez !"</span> (greet <span class="s">"Chez"</span>))))</code></pre>
+  </figure>
+</section>
+
+<section class="compare">
+  <h2 class="big">Chez is the engine.<br>chun is the rest of the car.</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th scope="col">You want to</th><th scope="col">Chez on its own</th><th scope="col">With chun</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Run a program with libraries</th><td><code>scheme --libdirs src --program main.ss</code></td><td><code>chun run</code></td></tr>
+      <tr><th scope="row">Use packages</th><td>Install Akku separately</td><td>Built in: signed index, lockfile</td></tr>
+      <tr><th scope="row">Test your code</th><td>Bring your own framework</td><td>Parallel runner, time limits, watch</td></tr>
+      <tr><th scope="row">Use R7RS libraries</th><td>Not supported</td><td>Converted automatically</td></tr>
+      <tr><th scope="row">Ship an executable</th><td>Embed boot files and link the kernel in C yourself</td><td><code>chun build</code></td></tr>
+      <tr><th scope="row">Ship to any Linux</th><td>Rebuild Chez against musl yourself</td><td>Static by default</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="closer">
+  <h2 class="closer-head">Bring a <span class="nobr">.ss</span> file.</h2>
+  <p><code>chun run anything.ss</code> works outside a project too. Libraries next to the file are found, and compiled copies go to a cache instead of your folder.</p>
+  <div class="closer-actions">
+    <a class="pill pill-ink" href="#install">Install chun</a>
+    <a class="pill pill-line" href="https://github.com/lesliesrussell/chun#readme">Read the docs</a>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="foot-brand">
+    <a class="wordmark wordmark-light" href="#top"><span class="p">(</span>chun<span class="p">)</span></a>
+    <p>A single-binary toolchain for Chez Scheme.</p>
+  </div>
+  <nav class="foot-cols" aria-label="Footer">
+    <div><h3>Use</h3><a href="https://github.com/lesliesrussell/chun#readme">Documentation</a><a href="#install">Install</a><a href="#commands">Commands</a></div>
+    <div><h3>Project</h3><a href="https://github.com/lesliesrussell/chun">Source on GitHub</a><a href="https://github.com/lesliesrussell/chun/issues">Report a problem</a><a href="https://github.com/lesliesrussell/chun/blob/master/DECISIONS.md">Design decisions</a></div>
+    <div><h3>Built on</h3><a href="https://cisco.github.io/ChezScheme/">Chez Scheme</a><a href="https://akkuscm.org">Akku</a><a href="https://github.com/lesliesrussell/chun/blob/master/LICENSE">Apache-2.0 license</a></div>
+  </nav>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>
