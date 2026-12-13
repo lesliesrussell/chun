@@ -764,6 +764,9 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
   Individual sends report admission; room publication reports the count
   admitted, including the sender when subscribed. Room tables are explicit
   Scheme objects, and closing a connection removes all its subscriptions.
+- A server-initiated close waits for the peer's close frame for up to five
+  seconds on the shared timer queue. The close callback receives the peer's
+  code and reason, or 1006 when the connection ends without a close frame.
 
 ## D23. Outbound HTTP on the shared dispatcher [decided]
 

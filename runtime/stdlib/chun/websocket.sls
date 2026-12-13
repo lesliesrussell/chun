@@ -17,6 +17,7 @@
   (define-record-type websocket
     (fields socket (immutable rooms websocket-room-table) on-message on-close on-drain
             (mutable phase) (mutable close-code) (mutable close-reason)
+            (mutable close-timer)
             (mutable sending) (mutable queued) (mutable front) (mutable back)
             (mutable buffer) (mutable buffered) (mutable fragments) (mutable frame-type)
             (mutable fragment-bytes) (mutable topics)))
@@ -151,11 +152,22 @@
         payload)))
 
   (define (end! ws code reason payload)
-    (when (eq? (websocket-phase ws) 'open)
-      (websocket-phase-set! ws 'ending)
-      (websocket-close-code-set! ws code)
-      (websocket-close-reason-set! ws reason)
-      (enqueue! ws (frame 8 payload) #t)))
+    (let ([phase (websocket-phase ws)])
+      (when (memq phase '(open closing))
+        (websocket-phase-set! ws 'ending)
+        (websocket-close-code-set! ws code)
+        (websocket-close-reason-set! ws reason)
+        (stop-close-timer! ws)
+        (if (eq? phase 'open)
+            (enqueue! ws (frame 8 payload) #t)
+            (flush! ws)))))
+
+  (define (stop-close-timer! ws)
+    (let ([timer (websocket-close-timer ws)])
+      (when timer
+        (websocket-close-timer-set! ws #f)
+        (io-forget! timer)
+        (io-timer-close timer))))
 
   (define websocket-close!
     (case-lambda
@@ -163,7 +175,16 @@
       [(ws code reason)
        (unless (and (close-code? code) (string? reason))
          (assertion-violation 'websocket-close! "invalid close code or reason" code reason))
-       (end! ws code reason (close-payload code reason))]))
+       (when (eq? (websocket-phase ws) 'open)
+         (let ([payload (close-payload code reason)] [timer (io-timer 5000)])
+           (websocket-phase-set! ws 'closing)
+           (websocket-close-timer-set! ws timer)
+           (io-watch! timer
+             (lambda (event)
+               (when (= (vector-ref event 0) 7)
+                 (stop-close-timer! ws)
+                 (io-close (websocket-socket ws)))))
+           (enqueue! ws (frame 8 payload) #t)))]))
 
   (define (websocket-subscribe! ws topic)
     (unless (string? topic) (assertion-violation 'websocket-subscribe! "expected a room name" topic))
@@ -257,7 +278,7 @@
                   (newline (current-error-port))
                   (end! ws 1011 "" (close-payload 1011 ""))])
         (let loop ([start 0])
-          (when (eq? (websocket-phase ws) 'open)
+          (when (memq (websocket-phase ws) '(open closing))
             (if (< (- length start) 2)
                 (retain start)
                 (let* ([flags (bytevector-u8-ref bytes start)]
@@ -291,15 +312,16 @@
                                 (bytevector-u8-set! message index
                                   (bitwise-xor (bytevector-u8-ref bytes (+ payload index))
                                                (bytevector-u8-ref bytes (+ key (modulo index 4))))))
-                              (process-frame! ws opcode final? message)
+                              (when (or (= opcode 8) (eq? (websocket-phase ws) 'open))
+                                (process-frame! ws opcode final? message))
                               (loop end))))))))))))
 
   (define (start socket leftover rooms open message close drain)
     (let ([ws (make-websocket socket rooms message close drain
-                              'open 1006 "" #f 0 '() '() #vu8() 0 '() #f 0 '())])
+                              'open 1006 "" #f #f 0 '() '() #vu8() 0 '() #f 0 '())])
       (define (on-read bytes)
         (consume! ws bytes)
-        (when (eq? (websocket-phase ws) 'open) (io-read socket)))
+        (when (memq (websocket-phase ws) '(open closing)) (io-read socket)))
       (define (on-write)
         (let ([sent (websocket-sending ws)])
           (websocket-sending-set! ws #f)
@@ -308,12 +330,13 @@
           (when (and (eq? (websocket-phase ws) 'open) (zero? (websocket-queued ws)))
             ((websocket-on-drain ws) ws))))
       (define (on-close)
+        (stop-close-timer! ws)
         (websocket-phase-set! ws 'closed)
         (for-each (lambda (topic) (websocket-unsubscribe! ws topic)) (websocket-topics ws))
         ((websocket-on-close ws) ws (websocket-close-code ws) (websocket-close-reason ws)))
       (guard (ex [else (end! ws 1011 "" (close-payload 1011 ""))])
         (open ws)
-        (when (eq? (websocket-phase ws) 'open) (on-read leftover)))
+        (when (memq (websocket-phase ws) '(open closing)) (on-read leftover)))
       (make-io-session on-read on-write on-close)))
 
   (define (websocket-upgrade request . options)

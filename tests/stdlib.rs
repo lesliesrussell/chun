@@ -236,9 +236,13 @@ fn websocket_upgrades_and_exchanges_frames() {
       (websocket-subscribe! ws "room")
       (websocket-send! ws "ready")))
     (cons 'message (lambda (ws value)
-      (if (equal? value "large")
-          (websocket-send! ws (if (websocket-send! ws (make-bytevector 1048576)) "accepted" "full"))
-          (websocket-publish! rooms "room" value))))))
+      (cond
+        [(equal? value "large")
+         (websocket-send! ws (if (websocket-send! ws (make-bytevector 1048576)) "accepted" "full"))]
+        [(equal? value "close") (websocket-close! ws 1000 "bye")]
+        [else (websocket-publish! rooms "room" value)])))
+    (cons 'close (lambda (ws code reason)
+      (websocket-publish! rooms "room" reason)))))
 (serve (router (route "GET" "/chat" handler))
   '(port . 0)
   (cons 'ready (lambda (port) (display port) (newline) (flush-output-port (current-output-port)))))
@@ -273,8 +277,17 @@ fn websocket_upgrades_and_exchanges_frames() {
         receive(&mut first, 129, b"full");
         send(&mut first, 136, &[3, 232]);
         receive(&mut first, 136, &[3, 232]);
+        receive(&mut second, 129, b"");
         send(&mut second, 137, b"done");
         receive(&mut second, 138, b"done");
+        let mut third = connect(port);
+        receive(&mut third, 129, b"ready");
+        send(&mut third, 129, b"close");
+        receive(&mut third, 136, b"\x03\xe8bye");
+        send(&mut third, 136, b"\x03\xe8peer");
+        receive(&mut second, 129, b"peer");
+        let mut closed = [0; 1];
+        assert_eq!(third.read(&mut closed).unwrap(), 0);
     }));
     let _ = server.kill();
     let _ = server.wait();
