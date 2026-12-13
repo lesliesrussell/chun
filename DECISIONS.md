@@ -627,3 +627,26 @@ Owner request, 2026-12-12 (chun-4ud).
   - Killing only the watcher with `kill` leaves a running child behind.
 - Like Bun's `--watch`, this is a full process restart, not `--hot` (which
   reloads code in place).
+
+## D17. Continuous integration [decided]
+
+GitHub Actions (chun-ktf.3, 2026-12-12), in `.github/workflows/ci.yml`.
+
+- **Every push and pull request:**
+  - macOS arm64 (`macos-15`, Homebrew Chez): `just check` and
+    `just spike-test`.
+  - Linux x86_64 (`ubuntu-24.04`) and arm64 (`ubuntu-24.04-arm`), on native
+    runners with no emulation. Each builds the Alpine/musl builder image
+    (cached between runs with buildx), then runs `just test-linux` and
+    `just e2e-linux`.
+- **Weekly, and on demand:** the real Akku index tests
+  (`just test-network`). They depend on someone else's server, so they
+  don't gate pushes.
+- **No job is allowed to fail.** If Homebrew moves past Chez 10.4.1, the
+  macOS job fails loudly at build.rs's version check (D3), as intended.
+- **`ENGINE`** chooses the container tool for the Linux recipes: podman
+  locally, docker in CI. The e2e script also writes a `Dockerfile`, because
+  docker doesn't read `Containerfile`.
+- **First green run:**
+  https://github.com/lesliesrussell/chun/actions/runs/49049970833
+

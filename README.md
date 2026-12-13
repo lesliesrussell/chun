@@ -1,6 +1,8 @@
 <!-- chun-ktf.1 -->
 # chun
 
+[![CI](https://github.com/lesliesrussell/chun/actions/workflows/ci.yml/badge.svg)](https://github.com/lesliesrussell/chun/actions/workflows/ci.yml)
+
 A single-binary toolchain for [Chez Scheme](https://cisco.github.io/ChezScheme/),
 in the spirit of [Bun](https://bun.sh): create a project, run it, add
 packages, test it, and build it into one self-contained executable. You
