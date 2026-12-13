@@ -4,7 +4,10 @@
 #include <string.h>
 #include <uv.h>
 
-enum { CHUN_ACCEPT = 1, CHUN_READ, CHUN_END, CHUN_WRITE, CHUN_CLOSE };
+enum {
+  CHUN_ACCEPT = 1, CHUN_READ, CHUN_END, CHUN_WRITE, CHUN_CLOSE,
+  CHUN_CONNECT, CHUN_TIMEOUT
+};
 
 struct chun_event {
   struct chun_event *next;
@@ -16,6 +19,9 @@ struct chun_event {
 struct chun_socket {
   uv_tcp_t tcp;
   uv_write_t write;
+  uv_connect_t connect;
+  uv_getaddrinfo_t resolve;
+  int resolving, closed;
   char *outgoing;
 };
 
@@ -60,13 +66,19 @@ static void *chun_uv_stream(struct chun_event *event) { return event->stream; }
 static void *chun_uv_bytes(struct chun_event *event) { return event->bytes; }
 
 static void on_close(uv_handle_t *handle) {
-  enqueue(handle->data, CHUN_CLOSE, 0, 0, 0);
+  struct chun_socket *socket = handle->data;
+  socket->closed = 1;
+  if (!socket->resolving)
+    enqueue(socket, CHUN_CLOSE, 0, 0, 0);
 }
 
 static void chun_uv_close(struct chun_socket *socket) {
   uv_handle_t *handle = (uv_handle_t *)&socket->tcp;
-  if (!uv_is_closing(handle))
+  if (!uv_is_closing(handle)) {
+    if (socket->resolving)
+      uv_cancel((uv_req_t *)&socket->resolve);
     uv_close(handle, on_close);
+  }
 }
 
 static int new_socket(struct chun_socket **slot) {
@@ -173,5 +185,85 @@ static int chun_uv_write(struct chun_socket *socket, const char *bytes, int coun
     free(outgoing);
     socket->outgoing = 0;
   }
+  return status;
+}
+static void on_connect(uv_connect_t *request, int status) {
+  enqueue(request->data, CHUN_CONNECT, status, 0, 0);
+}
+
+static void on_resolved(uv_getaddrinfo_t *request, int status, struct addrinfo *results) {
+  struct chun_socket *socket = request->data;
+  socket->resolving = 0;
+  if (uv_is_closing((uv_handle_t *)&socket->tcp)) {
+    if (socket->closed)
+      enqueue(socket, CHUN_CLOSE, 0, 0, 0);
+  } else {
+    if (!status) {
+      struct addrinfo *address = results;
+      for (struct addrinfo *candidate = results; candidate; candidate = candidate->ai_next) {
+        if (candidate->ai_family == AF_INET) {
+          address = candidate;
+          break;
+        }
+      }
+      status = address ? uv_tcp_connect(&socket->connect, &socket->tcp,
+                                        address->ai_addr, on_connect) : UV_EAI_NONAME;
+    }
+    if (status < 0)
+      enqueue(socket, CHUN_CONNECT, status, 0, 0);
+  }
+  if (results)
+    uv_freeaddrinfo(results);
+}
+
+static int chun_uv_connect(const char *host, const char *service, struct chun_socket **slot) {
+  struct chun_socket *socket;
+  int status = new_socket(&socket);
+  if (status < 0)
+    return status;
+  struct addrinfo hints = {0};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_flags = AI_NUMERICSERV;
+  socket->connect.data = socket;
+  socket->resolve.data = socket;
+  status = uv_getaddrinfo(uv_default_loop(), &socket->resolve, on_resolved,
+                          host, service, &hints);
+  if (status < 0)
+    enqueue(socket, CHUN_CONNECT, status, 0, 0);
+  else
+    socket->resolving = 1;
+  *slot = socket;
+  return 0;
+}
+
+static void on_timer_close(uv_handle_t *handle) {
+  enqueue(handle, CHUN_CLOSE, 0, 0, 0);
+}
+
+static void chun_uv_timer_close(uv_timer_t *timer) {
+  if (!uv_is_closing((uv_handle_t *)timer))
+    uv_close((uv_handle_t *)timer, on_timer_close);
+}
+
+static void on_timeout(uv_timer_t *timer) {
+  enqueue(timer, CHUN_TIMEOUT, 0, 0, 0);
+  chun_uv_timer_close(timer);
+}
+
+static int chun_uv_timer_start(uint64_t delay, uv_timer_t **slot) {
+  uv_timer_t *timer = malloc(sizeof(*timer));
+  if (!timer)
+    return UV_ENOMEM;
+  int status = uv_timer_init(uv_default_loop(), timer);
+  if (status < 0) {
+    free(timer);
+    return status;
+  }
+  status = uv_timer_start(timer, on_timeout, delay, 0);
+  if (status < 0)
+    chun_uv_timer_close(timer);
+  else
+    *slot = timer;
   return status;
 }

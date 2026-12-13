@@ -69,7 +69,11 @@ void chun_register_native(void) {
   REGISTER(chun_uv_read);
   REGISTER(chun_uv_write);
   REGISTER(chun_uv_close);
+  REGISTER(chun_uv_connect);
+  REGISTER(chun_uv_timer_start);
+  REGISTER(chun_uv_timer_close);
   REGISTER(uv_strerror);
+  REGISTER(uv_err_name);
   REGISTER(SHA1);
   REGISTER(EVP_EncodeBlock);
 #undef REGISTER

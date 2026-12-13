@@ -1,5 +1,5 @@
 (library (chun http)
-  (export serve route router request? request-method request-target
+  (export fetch await-response response-then serve route router request? request-method request-target
           request-path request-query request-headers request-header
           request-body request-text request-json request-params
           response response? response-status response-headers response-body
@@ -273,11 +273,9 @@
                                   headers body '()))
                   (request-framing headers version) version)))))
 
-  ;; Parses incoming lines once and retains body framing across TCP reads.
-  (define (make-parser)
-    (let ([position 0] [request-line #f] [headers '()]
-          [finish #f] [framing #f] [version #f]
-          [chunk-phase 'size] [chunk-size 0] [body (make-buffer #vu8() 0)])
+  (define (make-chunk-reader)
+    (let ([position #f] [chunk-phase 'size] [chunk-size 0]
+          [body (make-buffer #vu8() 0)])
       (define (next-line bytes end)
         (let ([line-end (find-crlf bytes position end)])
           (and line-end
@@ -314,6 +312,22 @@
              (and line
                   (if (string=? line "") (slice (buffer-bytes body) 0 (buffer-length body))
                       (begin (parse-header line) (read-chunks bytes end)))))]))
+      (lambda (bytes end start)
+        (unless position (set! position start))
+        (let ([data (read-chunks bytes end)])
+          (and data (cons data position))))))
+
+  ;; Parses incoming lines once and retains body framing across TCP reads.
+  (define (make-parser)
+    (let ([position 0] [request-line #f] [headers '()]
+          [finish #f] [framing #f] [version #f]
+          [read-chunks (make-chunk-reader)])
+      (define (next-line bytes end)
+        (let ([line-end (find-crlf bytes position end)])
+          (and line-end
+               (let ([line (latin1 (slice bytes position line-end))])
+                 (set! position (+ line-end 2))
+                 line))))
       (lambda (buffer)
         (let ([bytes (buffer-bytes buffer)] [end (buffer-length buffer)])
           (when (> end (+ body-limit 65536)) (http-error "request too large"))
@@ -333,7 +347,9 @@
                     [else (set! headers (cons (parse-header line) headers)) (read-head)])))))
           (let ([data (and finish
                            (if (eq? framing 'chunked)
-                               (read-chunks bytes end)
+                               (let ([chunked (read-chunks bytes end position)])
+                                 (and chunked
+                                      (begin (set! position (cdr chunked)) (car chunked))))
                                (and (<= (+ position framing) end)
                                     (let ([start position])
                                       (set! position (+ start framing))
@@ -405,6 +421,309 @@
            (io-write socket bytes)
            (lambda () (io-close socket) #f)]))))
 
+  (define-record-type pending-response (fields start))
+  (define-record-type http-url (fields scheme host port authority target))
+
+  (define (option options key fallback)
+    (let ([entry (assq key options)]) (if entry (cdr entry) fallback)))
+
+  (define (fetch-error message)
+    (condition (make-error) (make-who-condition 'fetch) (make-message-condition message)))
+
+  (define (url-error) (error 'fetch "invalid HTTP URL"))
+
+  (define (prefix? prefix text)
+    (and (>= (string-length text) (string-length prefix))
+         (string=? prefix (substring text 0 (string-length prefix)))))
+
+  (define (parse-url url)
+    (unless (string? url) (assertion-violation 'fetch "expected URL string" url))
+    (let* ([secure? (prefix? "https://" (string-downcase url))]
+           [scheme (if secure? "https" "http")]
+           [default-port (if secure? 443 80)]
+           [start (if secure? 8 7)])
+      (unless (or secure? (prefix? "http://" (string-downcase url))) (url-error))
+      (let-values ([(url fragment) (split-at url #\#)])
+        (let* ([length (string-length url)]
+               [end (let loop ([i start])
+                      (if (or (= i length) (memv (string-ref url i) '(#\/ #\?))) i
+                          (loop (+ i 1))))]
+               [authority (substring url start end)]
+               [target (if (= end length) "/"
+                           (if (char=? (string-ref url end) #\?)
+                               (string-append "/" (substring url end length))
+                               (substring url end length)))])
+          (when (or (string=? authority "")
+                    (not (for-all (lambda (ch) (char<=? #\! ch #\~)) (string->list target))))
+            (url-error))
+          (let-values ([(host port-text)
+                        (if (prefix? "[" authority)
+                            (let-values ([(address suffix) (split-at authority #\])])
+                              (unless (and suffix (or (string=? suffix "") (prefix? ":" suffix)))
+                                (url-error))
+                              (values (substring address 1 (string-length address))
+                                      (and (not (string=? suffix ""))
+                                           (substring suffix 1 (string-length suffix)))))
+                            (split-at authority #\:))])
+            (unless (and (positive? (string-length host))
+                         (for-all (lambda (ch)
+                                    (or (char<=? #\a ch #\z) (char<=? #\A ch #\Z)
+                                        (char<=? #\0 ch #\9) (memv ch '(#\. #\- #\:))))
+                                  (string->list host))
+                         (or (not port-text)
+                             (and (<= 1 (string-length port-text) 5)
+                                  (for-all (lambda (ch) (char<=? #\0 ch #\9))
+                                           (string->list port-text)))))
+              (url-error))
+            (let ([port (if port-text (string->number port-text) default-port)])
+              (unless (<= 1 port 65535) (url-error))
+              (make-http-url scheme (string-downcase host) port authority target)))))))
+
+  (define (normalize-path path)
+    (let* ([parts (cdr (split path #\/))]
+           [last (car (reverse parts))]
+           [normalized
+            (fold-left
+              (lambda (done part)
+                (cond [(string=? part ".") done]
+                      [(string=? part "..") (if (null? done) '() (cdr done))]
+                      [else (cons part done)]))
+              '() parts)])
+      (string-append "/" (join-slash (reverse normalized))
+        (if (and (pair? normalized) (member last '("." ".."))) "/" ""))))
+
+  (define (redirect-url previous location)
+    (let* ([scheme (http-url-scheme previous)]
+           [origin (string-append scheme "://" (http-url-authority previous))])
+      (let-values ([(place fragment) (split-at location #\#)])
+        (cond
+          [(or (prefix? "http://" (string-downcase place))
+               (prefix? "https://" (string-downcase place)))
+           (parse-url place)]
+          [(prefix? "//" place) (parse-url (string-append scheme ":" place))]
+          [else
+           (let-values ([(old-path old-query) (split-at (http-url-target previous) #\?)]
+                        [(new-path new-query) (split-at place #\?)])
+             (when (and (not (prefix? "/" new-path))
+                        (let-values ([(first rest) (split-at new-path #\/)])
+                          (memv #\: (string->list first))))
+               (url-error))
+             (let ([path (cond
+                           [(prefix? "/" new-path) new-path]
+                           [(string=? "" new-path) old-path]
+                           [else (string-append (join-slash (reverse (cdr (reverse (split old-path #\/)))))
+                                                "/" new-path)])]
+                   [query (or new-query (and (string=? new-path "") old-query))])
+               (parse-url (string-append origin (normalize-path path)
+                             (if query (string-append "?" query) "")))))]))))
+
+  (define (header-values headers name)
+    (map cdr (filter (lambda (entry) (string=? (car entry) name)) headers)))
+
+  (define (response-framing status method headers)
+    (let ([transfer (header-values headers "transfer-encoding")]
+          [lengths (header-values headers "content-length")])
+      (cond
+        [(or (member status '(204 205 304)) (string=? method "HEAD")) 0]
+        [(pair? transfer)
+         (unless (and (null? lengths) (null? (cdr transfer)) (string-ci=? (car transfer) "chunked"))
+           (error 'fetch "invalid response Transfer-Encoding"))
+         'chunked]
+        [(null? lengths) 'until-eof]
+        [(null? (cdr lengths)) (parse-length (car lengths))]
+        [else (error 'fetch "multiple response Content-Length fields")])))
+
+  (define (make-response-parser method)
+    (let ([position 0] [status #f] [headers '()] [framing #f]
+          [read-chunks (make-chunk-reader)])
+      (define (set-status! line)
+        (let-values ([(version tail) (split-at line #\space)])
+          (unless (and tail (member version '("HTTP/1.0" "HTTP/1.1")))
+            (error 'fetch "invalid HTTP status line"))
+          (let-values ([(digits reason) (split-at tail #\space)])
+            (unless (and (= (string-length digits) 3)
+                         (for-all (lambda (ch) (char<=? #\0 ch #\9)) (string->list digits)))
+              (error 'fetch "invalid HTTP status code"))
+            (set! status (string->number digits))
+            (when (or (< status 100) (> status 599) (= status 101))
+              (error 'fetch "unsupported response status" status)))))
+      (lambda (buffer eof?)
+        (let ([bytes (buffer-bytes buffer)] [end (buffer-length buffer)])
+          (when (> end (+ body-limit 65536)) (error 'fetch "response exceeds body limit"))
+          (let read-head ()
+            (unless framing
+              (let ([line-end (find-crlf bytes position end)])
+                (when (> (or line-end end) 32768) (error 'fetch "response headers exceed limit"))
+                (when line-end
+                  (let ([line (latin1 (slice bytes position line-end))])
+                    (set! position (+ line-end 2))
+                    (cond
+                      [(not status) (set-status! line) (read-head)]
+                      [(not (string=? line ""))
+                       (set! headers (cons (parse-header line) headers))
+                       (read-head)]
+                      [(< status 200)
+                       (set! status #f)
+                       (set! headers '())
+                       (read-head)]
+                      [else
+                       (set! headers (reverse headers))
+                       (set! framing (response-framing status method headers))]))))))
+          (let ([body (case framing
+                       [(#f) #f]
+                       [(chunked) (let ([chunked (read-chunks bytes end position)])
+                                    (and chunked (car chunked)))]
+                       [(until-eof) (and eof? (slice bytes position end))]
+                       [else (and (<= (+ position framing) end)
+                                  (slice bytes position (+ position framing)))])])
+            (cond [body (make-response status headers body)]
+                  [eof? (error 'fetch "incomplete HTTP response")]
+                  [else #f]))))))
+
+  (define (request-bytes url method headers body)
+    (let ([head
+           (call-with-string-output-port
+             (lambda (out)
+               (fprintf out "~a ~a HTTP/1.1\r\nHost: ~a\r\nConnection: close\r\n"
+                        method (http-url-target url) (http-url-authority url))
+               (for-each (lambda (entry) (fprintf out "~a: ~a\r\n" (car entry) (cdr entry))) headers)
+               (when body (fprintf out "Content-Length: ~d\r\n" (bytevector-length body)))
+               (put-string out "\r\n")))])
+      (let ([buffer (make-buffer (latin1-bytes head) (string-length head))])
+        (when body (buffer-append! buffer body))
+        (slice (buffer-bytes buffer) 0 (buffer-length buffer)))))
+
+  (define (same-origin? first second)
+    (and (string=? (http-url-scheme first) (http-url-scheme second))
+         (string=? (http-url-host first) (http-url-host second))
+         (= (http-url-port first) (http-url-port second))))
+
+  (define (normalize-client-headers headers)
+    (let ([validated (response "" 200 headers)])
+      (filter (lambda (entry)
+                (not (member (car entry) '("host" "connection" "content-length" "transfer-encoding"))))
+              (response-headers validated))))
+
+  (define (plain-client socket payload parser finish)
+    (let ([buffer (make-buffer #vu8() 0)])
+      (define (read-response bytes eof?)
+        (unless eof? (buffer-append! buffer bytes))
+        (let ([value (parser buffer eof?)])
+          (if value (finish value #f) (io-read socket))))
+      (lambda (event)
+        (guard (ex [else (finish #f ex)])
+          (let ([status (vector-ref event 2)])
+            (case (vector-ref event 0)
+              [(6) (io-check 'fetch status) (io-write socket payload)]
+              [(4) (io-check 'fetch status) (io-read socket)]
+              [(2) (read-response (vector-ref event 3) #f)]
+              [(3) (io-check 'fetch (if (io-eof? status) 0 status)) (read-response #vu8() #t)]
+              [(5) (finish #f (fetch-error "connection closed"))]))))))
+
+  (define (fetch url . options)
+    (let* ([initial (parse-url url)]
+           [method (option options 'method "GET")]
+           [headers (normalize-client-headers (option options 'headers '()))]
+           [raw-body (option options 'body #f)]
+           [body (and raw-body (body-bytes raw-body))]
+           [timeout (option options 'timeout 10000)]
+           [redirect (option options 'redirect 'follow)])
+      (unless (and (header-name? method) (not (member method '("CONNECT" "TRACE" "TRACK")))
+                   (or (not body) (and (bytevector? body) (<= (bytevector-length body) body-limit)
+                                       (not (member method '("GET" "HEAD")))))
+                   (fixnum? timeout) (positive? timeout)
+                   (memq redirect '(follow manual error)))
+        (error 'fetch "invalid request options"))
+      (make-pending-response
+        (lambda (complete)
+          (let ([socket #f] [timer #f] [done? #f])
+            (define (release-socket!)
+              (when socket
+                (io-forget! socket)
+                (io-close socket)
+                (set! socket #f)))
+            (define (finish result failure)
+              (unless done?
+                (set! done? #t)
+                (release-socket!)
+                (when timer
+                  (io-forget! timer)
+                  (io-timer-close timer)
+                  (set! timer #f))
+                (complete result failure)))
+            (define (attempt url method headers body count)
+              (unless (string=? (http-url-scheme url) "http")
+                (error 'fetch "unsupported URL scheme" (http-url-scheme url)))
+              (let ([payload (request-bytes url method headers body)]
+                    [parser (make-response-parser method)])
+                (set! socket (io-connect (http-url-host url) (http-url-port url)))
+                (io-watch! socket
+                  (plain-client socket payload parser
+                    (lambda (result failure)
+                      (cond
+                        [failure (finish #f failure)]
+                        [else
+                         (let* ([status (response-status result)]
+                                [location (and (memv status '(301 302 303 307 308))
+                                               (header-ref (response-headers result) "location"))])
+                           (cond
+                             [(or (not location) (eq? redirect 'manual)) (finish result #f)]
+                             [(eq? redirect 'error) (finish #f (fetch-error "redirect refused"))]
+                             [(= count 20) (finish #f (fetch-error "too many redirects"))]
+                             [else
+                              (let* ([next (redirect-url url location)]
+                                     [get? (or (and (= status 303) (not (string=? method "HEAD")))
+                                               (and (memv status '(301 302)) (string=? method "POST")))]
+                                     [headers
+                                      (filter
+                                        (lambda (entry)
+                                          (and (or (not get?) (not (member (car entry) '("content-type" "content-encoding"))))
+                                               (or (same-origin? url next)
+                                                   (not (member (car entry) '("authorization" "cookie" "proxy-authorization"))))))
+                                        headers)])
+                                (release-socket!)
+                                (attempt next (if get? "GET" method) headers (and (not get?) body)
+                                         (+ count 1)))]))]))))))
+            (guard (ex [else (finish #f ex)])
+              (set! timer (io-timer timeout))
+              (io-watch! timer
+                (lambda (event)
+                  (when (= (vector-ref event 0) 7)
+                    (io-forget! timer)
+                    (set! timer #f)
+                    (finish #f (fetch-error "request timed out")))))
+              (attempt initial method headers body 0)))))))
+
+  (define (response-then pending procedure)
+    (unless (and (pending-response? pending) (procedure? procedure))
+      (assertion-violation 'response-then "expected a pending response and procedure"))
+    (make-pending-response
+      (lambda (complete)
+        ((pending-response-start pending)
+          (lambda (result failure)
+            (cond [failure (complete #f failure)]
+                  [else
+                   (let ([next (guard (ex [else ex]) (procedure result))])
+                     (cond [(condition? next) (complete #f next)]
+                           [(pending-response? next) ((pending-response-start next) complete)]
+                           [else (complete next #f)]))]))))))
+
+  (define (await-response pending)
+    (unless (pending-response? pending)
+      (assertion-violation 'await-response "expected a pending response" pending))
+    (when (io-running?)
+      (error 'await-response "return the pending response from the handler instead"))
+    (let ([done? #f] [response #f] [error #f])
+      ((pending-response-start pending)
+        (lambda (result failure)
+          (set! response result)
+          (set! error failure)
+          (set! done? #t)))
+      (io-run (lambda (event) (void)) (lambda () done?))
+      (cond [error (raise error)]
+            [done? response]
+            [else (raise (fetch-error "request did not complete"))])))
+
   (define-record-type connection
     (fields buffer parser (mutable on-write) (mutable session)))
 
@@ -414,23 +733,36 @@
                  (newline (current-error-port))
                  (response "Internal Server Error" 500)])
       (let ([result (handler request)])
-        (unless (or (response? result) (io-upgrade? result))
-          (error 'serve "handler must return a response or upgrade"))
+        (unless (or (response? result) (io-upgrade? result) (pending-response? result))
+          (error 'serve "handler must return a response, pending response or upgrade"))
         result)))
 
-  (define (start-response socket connection parsed handler)
+  (define (start-response! socket connection parsed handler)
     (let* ([request (vector-ref parsed 0)]
            [protocol (vector-ref parsed 1)]
            [result (handle-request handler request)])
-      (if (and (io-upgrade? result) (string=? protocol "HTTP/1.1"))
-          (begin
-            (io-write socket (io-upgrade-head result))
-            (lambda ()
-              (connection-session-set! connection
-                ((io-upgrade-start result) socket (vector-ref parsed 2)))
-              #f))
-          (send-response socket request protocol
-            (if (response? result) result (response "Upgrade requires HTTP/1.1" 400))))))
+      (define (send! value)
+        (connection-on-write-set! connection
+          (cond
+            [(response? value) (send-response socket request protocol value)]
+            [(and (io-upgrade? value) (string=? protocol "HTTP/1.1"))
+             (io-write socket (io-upgrade-head value))
+             (lambda ()
+               (connection-session-set! connection
+                 ((io-upgrade-start value) socket (vector-ref parsed 2)))
+               #f)]
+            [else (send-response socket request protocol (response "Invalid response" 500))])))
+      (if (pending-response? result)
+          ((pending-response-start result)
+            (lambda (value failure)
+              (guard (ex [else (io-close socket)])
+                (if failure
+                    (begin
+                      (display-condition failure (current-error-port))
+                      (newline (current-error-port))
+                      (send! (response "Bad Gateway" 502)))
+                    (send! value)))))
+          (send! result))))
 
   (define (serve handler . options)
     (unless (procedure? handler) (assertion-violation 'serve "expected a handler" handler))
@@ -442,16 +774,16 @@
         (error 'serve "invalid listener options"))
       (let ([listener (io-listen host port)])
         (ready (io-port listener))
-        (let loop ()
-          (let ([event (io-next)])
-            (when event
+        (io-run
+          (lambda (event)
               (let* ([kind (vector-ref event 0)]
                      [socket (vector-ref event 1)]
                      [status (vector-ref event 2)]
                      [connection (hashtable-ref connections socket #f)]
                      [session (and connection (connection-session connection))])
-                (guard (ex [else (io-close socket)])
-                  (case kind
+                (when (or (= kind 1) connection)
+                  (guard (ex [else (io-close socket)])
+                    (case kind
                     [(1)
                      (hashtable-set! connections socket (make-connection
                        (make-buffer #vu8() 0) (make-parser) #f #f))
@@ -469,9 +801,7 @@
                          [(eq? parsed 'invalid)
                           (connection-on-write-set! connection
                             (send-response socket #f "HTTP/1.1" (response "Bad Request" 400)))]
-                         [else
-                          (connection-on-write-set! connection
-                            (start-response socket connection parsed handler))])))]
+                         [else (start-response! socket connection parsed handler)])))]
                     [(3) (io-close socket)]
                     [(4)
                      (cond
@@ -482,5 +812,5 @@
                           (when callback (connection-on-write-set! connection (callback))))])]
                     [(5)
                      (hashtable-delete! connections socket)
-                     (when session ((io-session-close session)))])))
-              (loop))))))))
+                     (when session ((io-session-close session)))])))))
+          (lambda () #f))))))

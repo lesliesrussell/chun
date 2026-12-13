@@ -764,3 +764,20 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
   Individual sends report admission; room publication reports the count
   admitted, including the sender when subscribed. Room tables are explicit
   Scheme objects, and closing a connection removes all its subscriptions.
+
+## D23. Outbound HTTP on the shared dispatcher [decided]
+
+- The dispatcher routes each libuv event to the handler for its socket or timer.
+  Connect, writes and reads are asynchronous. DNS uses libuv's shared resolver
+  worker pool, with no application-owned worker threads or second loop.
+- Fetch creates a pending response. On a command-line program, await-response
+  drives the shared loop. Inside serve, return the pending response (optionally
+  mapped with response-then) to leave the loop available to other connections.
+  An integration test fetches from the same listening server.
+- One libuv deadline spans DNS, connect, redirects and reading the body.
+  HTTP/1 responses support fixed-length, chunked and end-of-stream framing.
+  Each response body is buffered within a bounded receive limit.
+- Follow up to 20 redirects by default. Also support manual and error modes.
+  Follow 307/308 without rewriting the request, and rewrite POST on 301/302
+  and non-HEAD requests on 303 to GET, dropping their entity. Strip Cookie,
+  Authorization and Proxy-Authorization on origin changes.

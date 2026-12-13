@@ -213,6 +213,20 @@ bytes, text, or JSON. A route can end in `*` to capture the remaining path.
 returns the next string or bytevector after each previous write completes,
 and returns `#f` to end the stream.
 
+```scheme
+(import (chezscheme) (chun http))
+
+(let ([result (await-response (fetch "http://127.0.0.1:3000/hello/Chez"
+                                     '(timeout . 2000)))])
+  (display (response-text result)))
+```
+
+`fetch` returns a pending response. Outside a server, `await-response`
+drives it to completion. A handler can return the pending response directly
+or use `response-then` to transform it while other requests progress.
+Fetch follows redirects by default and accepts `method`, `headers`,
+`body`, `timeout` in milliseconds, and `redirect` options.
+
 With HTTP and libuv, the local arm64 release binary is 13.56 MB on macOS
 and 22.42 MB on Linux. A generated Linux demo is 8.0 MB and runs in
 `scratch` with no shared libraries.

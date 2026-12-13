@@ -50,7 +50,7 @@ fn sqlite_ships_with_run_test_and_built_programs() {
 #[test]
 fn http_serves_requests_in_run_and_petite() {
     use std::io::{Read, Write};
-    use std::net::TcpStream;
+    use std::net::{TcpListener, TcpStream};
     use std::process::{Child, Command, Stdio};
     use std::thread::sleep;
     use std::time::{Duration, Instant};
@@ -79,6 +79,10 @@ fn http_serves_requests_in_run_and_petite() {
     sb.write("api/test/http.test.ss", include_str!("stdlib/http.test.ss"));
     ok(&sb.chun("api", &["test", "http.test.ss"]));
     sb.write(
+        "api/test/fetch.test.ss",
+        include_str!("stdlib/fetch.test.ss"),
+    );
+    sb.write(
         "api/src/main.ss",
         r#"(import (chezscheme) (chun http))
 (define (post request)
@@ -92,9 +96,20 @@ fn http_serves_requests_in_run_and_petite() {
     (response (lambda ()
       (and (pair? pieces)
            (let ([next (car pieces)]) (set! pieces (cdr pieces)) next))))))
-(serve (router (route "POST" "/items/:id" post) (route "GET" "/stream/*" stream))
+(define origin #f)
+(define (proxy request)
+  (response-then (fetch (string-append origin "/stream/same-loop"))
+    (lambda (upstream) (response (response-text upstream)))))
+(serve (router (route "POST" "/items/:id" post)
+               (route "GET" "/stream/*" stream)
+               (route "GET" "/proxy" proxy)
+               (route "GET" "/redirect/first"
+                 (lambda (request) (response "" 302 '(("Location" . "../stream/sub/path")))))
+               (route "POST" "/preserve"
+                 (lambda (request) (response "" 307 '(("Location" . "/items/saved?q=q"))))))
   '(port . 0)
   (cons 'ready (lambda (port)
+    (set! origin (string-append "http://127.0.0.1:" (number->string port)))
     (call-with-output-file "ready" (lambda (out) (display port out))))))
 "#,
     );
@@ -135,6 +150,21 @@ fn http_serves_requests_in_run_and_petite() {
             text.ends_with("8\r\nsub/path\r\n4\r\ndone\r\n0\r\n\r\n"),
             "{text}"
         );
+        let text = request(port, b"GET /proxy HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(text.ends_with("same-loopdone"), "{text}");
+        let idle = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        ok(&sb.cmd_env(
+            chun(),
+            "api",
+            &["test", "fetch.test.ss"],
+            &[
+                ("CHUN_TEST_HTTP_ORIGIN", &format!("http://localhost:{port}")),
+                (
+                    "CHUN_TEST_HTTP_IDLE",
+                    &format!("http://{}", idle.local_addr().unwrap()),
+                ),
+            ],
+        ));
         let text = request(port, b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
         assert!(text.starts_with("HTTP/1.1 404"), "{text}");
         let text = request(port, b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n");
