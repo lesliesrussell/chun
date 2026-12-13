@@ -29,6 +29,14 @@ static TOOLCHAIN: &[(&str, &[u8])] = &[
         include_bytes!(concat!(env!("OUT_DIR"), "/libcrypto.a")),
     ),
     (
+        "libssl.a",
+        include_bytes!(concat!(env!("OUT_DIR"), "/libssl.a")),
+    ),
+    (
+        "ca-bundle.pem",
+        include_bytes!(concat!(env!("OUT_DIR"), "/ca-bundle.pem")),
+    ),
+    (
         "libkernel.a",
         include_bytes!(concat!(env!("OUT_DIR"), "/libkernel.a")),
     ),
@@ -186,6 +194,7 @@ pub fn main(args: &[String]) -> i32 {
         "launcher.boot"
     };
     blob_list.push(("chun_launcher", tc.join(launcher)));
+    blob_list.push(("chun_ca", tc.join("ca-bundle.pem")));
     blob_list.push(("chun_app", app.clone()));
     write_if_changed(&blobs, blobs_asm(&blob_list).as_bytes());
     let cc = std::env::var("CC")
@@ -215,6 +224,7 @@ pub fn main(args: &[String]) -> i32 {
         .arg(tc.join("libchun-native.a"))
         .arg(tc.join("libsqlite3.a"))
         .arg(tc.join("libuv.a"))
+        .arg(tc.join("libssl.a"))
         .arg(tc.join("libcrypto.a"))
         .arg(tc.join("libkernel.a"))
         .arg(tc.join("liblz4.a"))
@@ -231,6 +241,7 @@ pub fn main(args: &[String]) -> i32 {
             .arg(tc.join("libchun-native.a"))
             .arg(tc.join("libsqlite3.a"))
             .arg(tc.join("libuv.a"))
+            .arg(tc.join("libssl.a"))
             .arg(tc.join("libcrypto.a"))
             .arg(tc.join("libkernel.a"))
             .arg(tc.join("liblz4.a"))

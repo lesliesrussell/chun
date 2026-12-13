@@ -89,6 +89,7 @@ fn main() {
         "chun-native",
         "sqlite3",
         "uv",
+        "ssl",
         "crypto",
         "kernel",
         "lz4",
@@ -165,6 +166,12 @@ fn compile_native(out: &Path) {
     let crypto = ssl_prefix.join("lib/libcrypto.a");
     println!("cargo:rerun-if-changed={}", crypto.display());
     stage(&crypto, &out.join("libcrypto.a"));
+    let ssl = ssl_prefix.join("lib/libssl.a");
+    println!("cargo:rerun-if-changed={}", ssl.display());
+    stage(&ssl, &out.join("libssl.a"));
+    let ca = Path::new("third_party/ca-certificates/ca-bundle.pem");
+    println!("cargo:rerun-if-changed={}", ca.display());
+    stage(ca, &out.join("ca-bundle.pem"));
     let object = out.join("chun_native.o");
     let status = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()))
         .args(["-O2", "-fPIC", "-c", "-I"])

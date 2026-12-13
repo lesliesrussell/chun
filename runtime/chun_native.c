@@ -3,7 +3,11 @@
 #include <sqlite3.h>
 #include <openssl/evp.h>
 #include <openssl/sha.h>
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
 #include "chun_uv.inc"
+#include "chun_tls.inc"
 
 static int authorize(void *unused, int action, const char *name,
                      const char *value, const char *db, const char *trigger) {
@@ -66,6 +70,7 @@ void chun_register_native(void) {
   REGISTER(chun_uv_stream);
   REGISTER(chun_uv_bytes);
   REGISTER(chun_uv_event_free);
+  REGISTER(chun_uv_reap);
   REGISTER(chun_uv_read);
   REGISTER(chun_uv_write);
   REGISTER(chun_uv_close);
@@ -74,6 +79,11 @@ void chun_register_native(void) {
   REGISTER(chun_uv_timer_close);
   REGISTER(uv_strerror);
   REGISTER(uv_err_name);
+  REGISTER(chun_tls_client);
+  REGISTER(chun_tls_server);
+  REGISTER(chun_tls_error);
+  REGISTER(chun_uv_tls_client);
+  REGISTER(SSL_CTX_free);
   REGISTER(SHA1);
   REGISTER(EVP_EncodeBlock);
 #undef REGISTER

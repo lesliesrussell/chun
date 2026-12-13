@@ -282,3 +282,66 @@ fn websocket_upgrades_and_exchanges_frames() {
         std::panic::resume_unwind(error);
     }
 }
+
+#[test]
+fn https_serves_and_fetches_with_verified_certificates() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let sb = Sandbox::new("tls");
+    ok(&sb.chun("", &["init", "api"]));
+    sb.write(
+        "api/localhost.pem",
+        include_str!("fixtures/tls/localhost.pem"),
+    );
+    sb.write(
+        "api/localhost-key.pem",
+        include_str!("fixtures/tls/localhost-key.pem"),
+    );
+    sb.write("api/test/tls.test.ss", include_str!("stdlib/tls.test.ss"));
+    sb.write(
+        "api/src/main.ss",
+        r#"(import (chezscheme) (chun http) (chun tls))
+(define origin #f)
+(define trust (tls-client-context "localhost.pem"))
+(define (stream request)
+  (let ([pieces '("encrypted" " response")])
+    (response (lambda ()
+      (and (pair? pieces)
+           (let ([next (car pieces)]) (set! pieces (cdr pieces)) next))))))
+(define (proxy request)
+  (response-then (fetch (string-append origin "/stream") (cons 'tls trust))
+    (lambda (result) (response (response-text result)))))
+(serve (router (route "GET" "/stream" stream) (route "GET" "/proxy" proxy))
+  '(port . 0)
+  (cons 'tls (tls-server-context "localhost.pem" "localhost-key.pem"))
+  (cons 'ready (lambda (port)
+    (set! origin (string-append "https://localhost:" (number->string port)))
+    (display port) (newline) (flush-output-port (current-output-port)))))
+"#,
+    );
+    ok(&sb.chun("api", &["build", "--petite"]));
+    let mut server = Command::new("./build/api")
+        .current_dir(sb.path("api"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut port = String::new();
+        BufReader::new(server.stdout.take().unwrap())
+            .read_line(&mut port)
+            .unwrap();
+        port.trim().parse::<u16>().expect("HTTPS server port");
+        ok(&sb.cmd_env(
+            chun(),
+            "api",
+            &["test", "tls.test.ss"],
+            &[("CHUN_TEST_TLS_PORT", port.trim())],
+        ));
+    }));
+    let _ = server.kill();
+    let _ = server.wait();
+    if let Err(error) = result {
+        std::panic::resume_unwind(error);
+    }
+}

@@ -14,6 +14,7 @@ BLOB(chun_scheme)
 #endif
 BLOB(chun_launcher)
 BLOB(chun_app)
+BLOB(chun_ca)
 
 static const char *exe_name = "app";
 
@@ -27,6 +28,7 @@ static ptr chun_app_bytes(void) {
 static const char *chun_app_name(void) { return exe_name; }
 
 extern void chun_register_native(void);
+extern void chun_set_ca_bundle(const unsigned char *, uptr);
 
 /* Runs once the heap exists, before boot code. Sforeign_symbol crashes if
  * called before Sbuild_heap (DECISIONS.md D1). */
@@ -43,6 +45,7 @@ static void reg(const char *name, const unsigned char *start, const unsigned cha
 
 int main(int argc, const char *argv[]) {
   exe_name = argv[0];
+  chun_set_ca_bundle(chun_ca, (uptr)(chun_ca_end - chun_ca));
   Sscheme_init((void (*)(void))0);
   reg("petite", chun_petite, chun_petite_end);
 #ifndef CHUN_PETITE

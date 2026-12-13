@@ -1,0 +1,6 @@
+Mozilla CA certificate bundle, from Homebrew ca-certificates 2026-12-03
+(share/ca-certificates/cacert.pem; the pre-install file with no local trust additions).
+Homebrew source: https://formulae.brew.sh/formula/ca-certificates
+Mozilla CA extract: https://curl.se/docs/caextract.html
+License: Mozilla Public License 2.0 (see LICENSE).
+SHA-256: 6a0af4e5c9aeccc396500856e5cd1dcfa23f098c6cf8c76985b9d61ece61c337

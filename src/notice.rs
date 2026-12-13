@@ -12,6 +12,9 @@ const UNICODE: &str = include_str!("../third_party/chez-scheme/LICENSE.unicode")
 const LIBUV: &str = include_str!("../third_party/libuv/LICENSE");
 const LIBUV_EXTRA: &str = include_str!("../third_party/libuv/LICENSE-extra");
 const OPENSSL: &str = include_str!("../third_party/openssl/LICENSE");
+const CA_BUNDLE_LICENSE: &str = include_str!("../third_party/ca-certificates/LICENSE");
+const CA_BUNDLE: &str = include_str!("../third_party/ca-certificates/ca-bundle.pem");
+const CA_BUNDLE_SOURCE: &str = include_str!("../third_party/ca-certificates/README");
 
 /// An extra statically linked component (e.g. musl libc on Linux).
 pub struct Extra {
@@ -46,6 +49,7 @@ KEEP THIS FILE WITH THE EXECUTABLE.\n\n",
   * SQLite (public domain, https://sqlite.org/copyright.html), linked statically.
   * libuv (MIT, with additional notices for bundled code), linked statically.
   * OpenSSL (Apache 2.0), linked statically.
+  * Mozilla CA certificate bundle (MPL 2.0), embedded for TLS trust.
 "#;
     for e in extras {
         s += &format!("  * {}\n", e.summary);
@@ -85,6 +89,9 @@ If you rename the executable, keep this file with it under any name.
         ("libuv (MIT)", LIBUV),
         ("libuv additional notices", LIBUV_EXTRA),
         ("OpenSSL (Apache 2.0)", OPENSSL),
+        ("Mozilla CA bundle provenance", CA_BUNDLE_SOURCE),
+        ("Mozilla Public License 2.0", CA_BUNDLE_LICENSE),
+        ("Mozilla CA bundle source", CA_BUNDLE),
     ];
     for e in extras {
         parts.push((e.title, e.license));

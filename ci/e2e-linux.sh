@@ -78,3 +78,4 @@ for base in docker.io/library/alpine:3.22 docker.io/library/debian:trixie-slim; 
     done
 done
 echo "PASS: e2e-linux"
+ci/e2e-runtime-linux.sh "$out"

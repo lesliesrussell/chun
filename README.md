@@ -188,10 +188,6 @@ are bytevectors and SQL NULL is `sqlite-null`. For repeated queries use
 the thunk returns and roll back when it exits early. SQLite calls run
 synchronously. SQLite works with `chun build --petite`.
 
-On macOS arm64, the local release build with JSON and SQLite is 13.24 MB
-compared with 10.31 MB for the local 0.1.0 release. SQLite is in the
-generated executable as well, including programs that never open a database.
-
 ### HTTP
 
 ```scheme
@@ -227,10 +223,6 @@ or use `response-then` to transform it while other requests progress.
 Fetch follows redirects by default and accepts `method`, `headers`,
 `body`, `timeout` in milliseconds, and `redirect` options.
 
-With HTTP and libuv, the local arm64 release binary is 13.56 MB on macOS
-and 22.42 MB on Linux. A generated Linux demo is 8.0 MB and runs in
-`scratch` with no shared libraries.
-
 ### WebSocket
 
 ```scheme
@@ -251,6 +243,32 @@ binary frames. The optional close callback receives the socket, code and
 reason. `websocket-send!` returns `#f` when its bounded send queue is full
 or the connection is closing. Supply a `drain` callback to resume sending
 once the queue empties. Ping frames receive automatic pong replies.
+
+### TLS
+
+```scheme
+(import (chezscheme) (chun http) (chun tls))
+
+(serve (lambda (request) (response "Hello over HTTPS"))
+       '(port . 8443)
+       (cons 'tls (tls-server-context "chain.pem" "key.pem")))
+```
+
+Provide your server certificate chain and an unencrypted PEM private key.
+Outbound `fetch` supports `https://` URLs and verifies certificates
+and hostnames by default against the embedded Mozilla CA bundle. For a
+private CA, pass `(cons 'tls (tls-client-context "ca.pem"))` to `fetch`;
+this uses the supplied CA bundle for that connection.
+
+The [example API](examples/api) combines HTTP, JSON, SQLite, WebSocket rooms,
+and an outbound HTTPS request. Run it with `chun run` from that directory,
+and use `chun test` and `chun build` as with any project. All standard modules
+work in `--petite` outputs.
+
+The static libraries and embedded CA bundle increase binary size. On local
+macOS arm64 release builds, `chun` grew from 10.31 MB in the 0.1.0 preview
+to 27.96 MB. The built example API is 10.98 MB on macOS and 26.6–26.7 MB
+on arm64 Linux, depending on the compiler used to link it.
 
 ## Tests
 

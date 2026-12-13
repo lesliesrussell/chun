@@ -14,6 +14,8 @@ release notes, so every release needs one here before it is tagged.
 - Added the built-in `(chun http)` server with routing and streamed responses.
 - Added WebSocket upgrades and rooms in `(chun websocket)`.
 - Added outbound HTTP with `fetch`, redirects, and request deadlines.
+- Added verified HTTPS client connections and HTTPS serving through `(chun tls)`.
+- Added an example API and static container tests for the standard modules.
 
 ## [0.1.0] - 2026-12-13
 

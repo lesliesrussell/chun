@@ -9,6 +9,8 @@ It embeds libuv, whose license texts are included in THIRD-PARTY-LICENSES
 in release archives and under third_party/libuv in source distributions.
 It also embeds OpenSSL, whose license is included in THIRD-PARTY-LICENSES
 and under third_party/openssl.
+The Mozilla CA bundle and its MPL 2.0 license are in THIRD-PARTY-LICENSES
+and under third_party/ca-certificates.
 
 The chun binary embeds the Chez Scheme 10.4.1 runtime and compiler, which
 carry their own notice, reproduced here as Apache 2.0 section 4(d) requires:

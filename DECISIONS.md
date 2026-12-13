@@ -781,3 +781,28 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
   Follow 307/308 without rewriting the request, and rewrite POST on 301/302
   and non-HEAD requests on 303 to GET, dropping their entity. Strip Cookie,
   Authorization and Proxy-Authorization on origin changes.
+
+## D24. Verified HTTPS in the static runtime [decided]
+
+- OpenSSL 3 handles TLS on the same libuv TCP connections as HTTP and
+  WebSocket. A native adapter moves encrypted records through memory BIOs
+  and reports the existing plaintext read/write events to Scheme. Handshake
+  and write progress use the shared loop. Server handshakes have a 10-second
+  deadline, and client handshakes share the fetch deadline.
+- TLS 1.2 is the minimum. HTTPS clients require certificate chain and
+  hostname or IP verification, with SNI for DNS names. The default trust
+  store is a pinned Mozilla CA PEM bundle, embedded in both chun and
+  generated programs. This works without /etc/ssl and without inheriting a
+  build machine's local trust additions. Applications can explicitly supply
+  a private PEM trust bundle. Server contexts take PEM chain and key paths.
+- Linux links both OpenSSL archives statically into CLI and generated
+  programs. macOS uses the same static runtime dependencies alongside
+  Apple's system libraries. The native setup is shared by both launchers,
+  so TLS and all other modules are available with --petite.
+- The Linux e2e keeps the original static shell-program check and adds the
+  example API, built from a fresh chun init with both glibc and musl system
+  compilers. It exercises HTTP, WebSocket, SQLite, JSON and an outbound
+  HTTPS request in scratch, Alpine and Debian. HTTPS uses a deliberately
+  public localhost fixture key and explicit trust for deterministic tests.
+  Separate TLS tests reject the test certificate with default trust and
+  reject a mismatching hostname even with explicit trust.

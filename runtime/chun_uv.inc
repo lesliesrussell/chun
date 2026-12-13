@@ -23,9 +23,21 @@ struct chun_socket {
   uv_getaddrinfo_t resolve;
   int resolving, closed;
   char *outgoing;
+  SSL_CTX *server;
+  SSL *tls;
+  uv_timer_t *handshake_timer;
+  char *plaintext;
+  int plain_size, plain_offset;
+  int tls_ready, tls_kind, tls_reading, tls_closing;
 };
 
 static struct chun_event *first_event, *last_event;
+static int tls_attach(struct chun_socket *, SSL_CTX *, const char *, int);
+static void tls_pump(struct chun_socket *);
+static void tls_receive(struct chun_socket *, const char *, int);
+static int tls_write(struct chun_socket *, const char *, int);
+static int tcp_read(struct chun_socket *);
+static void stop_handshake_timer(struct chun_socket *);
 
 static void enqueue(void *stream, int kind, int status, char *bytes, int count) {
   struct chun_event *event = malloc(sizeof(*event));
@@ -54,10 +66,10 @@ static struct chun_event *chun_uv_next(void) {
 
 static void chun_uv_event_free(struct chun_event *event) {
   free(event->bytes);
-  if (event->kind == CHUN_CLOSE)
-    free(event->stream);
   free(event);
 }
+
+static void chun_uv_reap(void *handle) { free(handle); }
 
 static int chun_uv_kind(struct chun_event *event) { return event->kind; }
 static int chun_uv_count(struct chun_event *event) { return event->count; }
@@ -67,17 +79,36 @@ static void *chun_uv_bytes(struct chun_event *event) { return event->bytes; }
 
 static void on_close(uv_handle_t *handle) {
   struct chun_socket *socket = handle->data;
+  stop_handshake_timer(socket);
+  SSL_free(socket->tls);
+  SSL_CTX_free(socket->server);
+  free(socket->plaintext);
+  socket->tls = 0;
   socket->closed = 1;
   if (!socket->resolving)
     enqueue(socket, CHUN_CLOSE, 0, 0, 0);
 }
 
-static void chun_uv_close(struct chun_socket *socket) {
+static void close_socket(struct chun_socket *socket) {
   uv_handle_t *handle = (uv_handle_t *)&socket->tcp;
   if (!uv_is_closing(handle)) {
     if (socket->resolving)
       uv_cancel((uv_req_t *)&socket->resolve);
     uv_close(handle, on_close);
+  }
+}
+
+static void chun_uv_close(struct chun_socket *socket) {
+  if (socket->tls && socket->tls_ready && !socket->outgoing &&
+      !socket->plaintext && !socket->tls_closing &&
+      !uv_is_closing((uv_handle_t *)&socket->tcp)) {
+    socket->tls_closing = 1;
+    uv_read_stop((uv_stream_t *)&socket->tcp);
+    ERR_clear_error();
+    SSL_shutdown(socket->tls);
+    tls_pump(socket);
+  } else {
+    close_socket(socket);
   }
 }
 
@@ -103,13 +134,21 @@ static void on_connection(uv_stream_t *listener, int status) {
   if (new_socket(&socket) < 0)
     abort();
   status = uv_accept(listener, (uv_stream_t *)&socket->tcp);
-  if (status < 0)
-    chun_uv_close(socket);
-  else
+  struct chun_socket *server = listener->data;
+  if (status < 0) {
+    close_socket(socket);
+  } else if (server->server) {
+    if (tls_attach(socket, server->server, 0, CHUN_ACCEPT) < 0)
+      close_socket(socket);
+    else
+      tls_pump(socket);
+  } else {
     enqueue(socket, CHUN_ACCEPT, 0, 0, 0);
+  }
 }
 
-static int chun_uv_listen(const char *host, int port, struct chun_socket **slot) {
+static int chun_uv_listen(const char *host, int port, SSL_CTX *server,
+                          struct chun_socket **slot) {
   struct sockaddr_storage address;
   int status = uv_ip4_addr(host, port, (struct sockaddr_in *)&address);
   if (status < 0)
@@ -125,8 +164,13 @@ static int chun_uv_listen(const char *host, int port, struct chun_socket **slot)
     status = uv_listen((uv_stream_t *)&socket->tcp, 128, on_connection);
   if (status < 0)
     chun_uv_close(socket);
-  else
+  else {
+    if (server) {
+      SSL_CTX_up_ref(server);
+      socket->server = server;
+    }
     *slot = socket;
+  }
   return status;
 }
 
@@ -150,7 +194,12 @@ static void allocate_read(uv_handle_t *handle, size_t suggested, uv_buf_t *buf) 
 static void on_read(uv_stream_t *stream, ssize_t count, const uv_buf_t *buf) {
   if (count != 0)
     uv_read_stop(stream);
-  if (count > 0) {
+  struct chun_socket *socket = stream->data;
+  if (socket->tls) {
+    if (count != 0)
+      tls_receive(socket, buf->base, (int)count);
+    free(buf->base);
+  } else if (count > 0) {
     enqueue(stream->data, CHUN_READ, 0, buf->base, (int)count);
   } else {
     free(buf->base);
@@ -159,18 +208,31 @@ static void on_read(uv_stream_t *stream, ssize_t count, const uv_buf_t *buf) {
   }
 }
 
-static int chun_uv_read(struct chun_socket *socket) {
+static int tcp_read(struct chun_socket *socket) {
   return uv_read_start((uv_stream_t *)&socket->tcp, allocate_read, on_read);
+}
+
+static int chun_uv_read(struct chun_socket *socket) {
+  if (!socket->tls)
+    return tcp_read(socket);
+  socket->tls_reading = 1;
+  tls_pump(socket);
+  return 0;
 }
 
 static void on_write(uv_write_t *request, int status) {
   struct chun_socket *socket = request->data;
   free(socket->outgoing);
   socket->outgoing = 0;
-  enqueue(socket, CHUN_WRITE, status, 0, 0);
+  if (!socket->tls)
+    enqueue(socket, CHUN_WRITE, status, 0, 0);
+  else if (status < 0)
+    close_socket(socket);
+  else
+    tls_pump(socket);
 }
 
-static int chun_uv_write(struct chun_socket *socket, const char *bytes, int count) {
+static int tcp_write(struct chun_socket *socket, const char *bytes, int count) {
   if (socket->outgoing)
     return UV_EBUSY;
   char *outgoing = malloc(count);
@@ -187,8 +249,17 @@ static int chun_uv_write(struct chun_socket *socket, const char *bytes, int coun
   }
   return status;
 }
+
+static int chun_uv_write(struct chun_socket *socket, const char *bytes, int count) {
+  return socket->tls ? tls_write(socket, bytes, count) : tcp_write(socket, bytes, count);
+}
+
 static void on_connect(uv_connect_t *request, int status) {
-  enqueue(request->data, CHUN_CONNECT, status, 0, 0);
+  struct chun_socket *socket = request->data;
+  if (socket->tls && status == 0)
+    tls_pump(socket);
+  else
+    enqueue(socket, CHUN_CONNECT, status, 0, 0);
 }
 
 static void on_resolved(uv_getaddrinfo_t *request, int status, struct addrinfo *results) {

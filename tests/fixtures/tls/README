@@ -1,0 +1,3 @@
+TEST ONLY. localhost-key.pem is deliberately public. Never deploy it.
+The matching self-signed certificate is valid only for the DNS name localhost.
+Tests trust this certificate explicitly and verify that default trust rejects it.

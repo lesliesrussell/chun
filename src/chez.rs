@@ -10,9 +10,11 @@ pub const CHEZ_MACHINE: &str = env!("CHUN_CHEZ_MACHINE");
 static PETITE_BOOT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/petite.boot"));
 static SCHEME_BOOT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scheme.boot"));
 static DRIVER_BOOT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/driver.boot"));
+static CA_BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ca-bundle.pem"));
 
 unsafe extern "C" {
     fn chun_register_native();
+    fn chun_set_ca_bundle(bytes: *const u8, len: usize);
     fn Sscheme_init(abnormal_exit: Option<extern "C" fn()>);
     fn Sregister_boot_file_bytes(name: *const c_char, data: *mut c_void, len: isize);
     fn Sbuild_heap(exec: *const c_char, custom_init: Option<extern "C" fn()>);
@@ -42,6 +44,7 @@ pub fn run_driver(args: &[String]) -> i32 {
     }
     let ptrs: Vec<*const c_char> = argv.iter().map(|a| a.as_ptr()).collect();
     unsafe {
+        chun_set_ca_bundle(CA_BUNDLE.as_ptr(), CA_BUNDLE.len());
         Sscheme_init(None);
         for (name, bytes) in [
             ("petite", PETITE_BOOT),

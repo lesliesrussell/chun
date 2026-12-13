@@ -4,7 +4,7 @@
           request-body request-text request-json request-params
           response response? response-status response-headers response-body
           response-text response-json json-response)
-  (import (chezscheme) (chun io) (chun json))
+  (import (chezscheme) (chun io) (chun json) (chun tls))
 
   (define-record-type request
     (fields method target path query headers body (mutable params)))
@@ -612,13 +612,17 @@
           (if value (finish value #f) (io-read socket))))
       (lambda (event)
         (guard (ex [else (finish #f ex)])
-          (let ([status (vector-ref event 2)])
+          (let ([status (vector-ref event 2)] [detail (vector-ref event 3)])
+            (when (and (negative? status) (> (bytevector-length detail) 0))
+              (error 'fetch (utf8->string detail)))
             (case (vector-ref event 0)
               [(6) (io-check 'fetch status) (io-write socket payload)]
               [(4) (io-check 'fetch status) (io-read socket)]
               [(2) (read-response (vector-ref event 3) #f)]
               [(3) (io-check 'fetch (if (io-eof? status) 0 status)) (read-response #vu8() #t)]
               [(5) (finish #f (fetch-error "connection closed"))]))))))
+
+  (define default-tls-context #f)
 
   (define (fetch url . options)
     (let* ([initial (parse-url url)]
@@ -627,6 +631,7 @@
            [raw-body (option options 'body #f)]
            [body (and raw-body (body-bytes raw-body))]
            [timeout (option options 'timeout 10000)]
+           [tls (option options 'tls #f)]
            [redirect (option options 'redirect 'follow)])
       (unless (and (header-name? method) (not (member method '("CONNECT" "TRACE" "TRACK")))
                    (or (not body) (and (bytevector? body) (<= (bytevector-length body) body-limit)
@@ -652,11 +657,15 @@
                   (set! timer #f))
                 (complete result failure)))
             (define (attempt url method headers body count)
-              (unless (string=? (http-url-scheme url) "http")
-                (error 'fetch "unsupported URL scheme" (http-url-scheme url)))
               (let ([payload (request-bytes url method headers body)]
                     [parser (make-response-parser method)])
                 (set! socket (io-connect (http-url-host url) (http-url-port url)))
+                (when (string=? (http-url-scheme url) "https")
+                  (unless (or tls default-tls-context)
+                    (set! default-tls-context (tls-client-context)))
+                  (io-tls-client! socket
+                    (tls-context-handle 'fetch (or tls default-tls-context) 'client)
+                    (http-url-host url)))
                 (io-watch! socket
                   (plain-client socket payload parser
                     (lambda (result failure)
@@ -769,10 +778,11 @@
     (let* ([host (or (cdr (or (assq 'host options) '(host . #f))) "127.0.0.1")]
            [port (or (cdr (or (assq 'port options) '(port . #f))) 3000)]
            [ready (or (cdr (or (assq 'ready options) '(ready . #f))) (lambda (port) (void)))]
+           [tls (option options 'tls #f)]
            [connections (make-eqv-hashtable)])
       (unless (and (string? host) (fixnum? port) (<= 0 port 65535) (procedure? ready))
         (error 'serve "invalid listener options"))
-      (let ([listener (io-listen host port)])
+      (let ([listener (io-listen host port (if tls (tls-context-handle 'serve tls 'server) 0))])
         (ready (io-port listener))
         (io-run
           (lambda (event)
