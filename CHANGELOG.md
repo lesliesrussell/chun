@@ -7,7 +7,7 @@ until 1.0, a minor version may change behaviour.
 The release workflow publishes the section whose heading matches the tag as the
 release notes, so every release needs one here before it is tagged.
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-13
 
 First preview. chun is a single-binary toolchain for Chez Scheme: it carries
 Chez Scheme 10.4.1 inside it, so you don't need Chez installed.

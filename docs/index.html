@@ -38,25 +38,29 @@
 
     <div class="install" id="install">
       <div class="tabs" role="tablist" aria-label="Install method">
-        <button role="tab" aria-selected="true" aria-controls="tab-src" id="t-src">From source</button>
-        <button role="tab" aria-selected="false" aria-controls="tab-brew" id="t-brew">Homebrew</button>
+        <!-- chun-ktf.5 -->
+        <button role="tab" aria-selected="true" aria-controls="tab-brew" id="t-brew">Homebrew</button>
         <button role="tab" aria-selected="false" aria-controls="tab-linux" id="t-linux">Linux binary</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-src" id="t-src">From source</button>
       </div>
-      <div class="tabpanel" role="tabpanel" id="tab-src" aria-labelledby="t-src">
+      <div class="tabpanel" role="tabpanel" id="tab-src" aria-labelledby="t-src" hidden>
         <pre class="cmd"><code>brew install chezscheme rust just
 git clone https://github.com/lesliesrussell/chun
 cd chun &amp;&amp; just build</code></pre>
         <button class="copy" data-copy="brew install chezscheme rust just&#10;git clone https://github.com/lesliesrussell/chun&#10;cd chun &amp;&amp; just build">Copy</button>
-        <p class="note">Works today on macOS. On Linux, build inside <code>ci/musl-builder.Containerfile</code>.</p>
+        <p class="note">Needs Chez Scheme 10.4.1 and Rust. On Linux, build inside <code>ci/musl-builder.Containerfile</code>.</p>
       </div>
-      <div class="tabpanel" role="tabpanel" id="tab-brew" aria-labelledby="t-brew" hidden>
+      <div class="tabpanel" role="tabpanel" id="tab-brew" aria-labelledby="t-brew">
         <pre class="cmd"><code>brew install lesliesrussell/chun/chun</code></pre>
-        <p class="note">Coming with the 0.1.0 release. Homebrew will build chun for your macOS version.</p>
+        <button class="copy" data-copy="brew install lesliesrussell/chun/chun">Copy</button>
+        <p class="note">macOS on Apple Silicon builds chun for your macOS version. Linux gets the static binary.</p>
       </div>
       <div class="tabpanel" role="tabpanel" id="tab-linux" aria-labelledby="t-linux" hidden>
-        <pre class="cmd"><code>tar xzf chun-linux-x64.tar.gz
-sudo mv chun /usr/local/bin/</code></pre>
-        <p class="note">Coming with the 0.1.0 release: one static binary for x64 or arm64 that runs on any distribution.</p>
+        <pre class="cmd"><code>curl -LO https://github.com/lesliesrussell/chun/releases/download/v0.1.0/chun-0.1.0-x86_64-unknown-linux-musl.tar.gz
+tar xzf chun-0.1.0-x86_64-unknown-linux-musl.tar.gz
+sudo install chun-0.1.0-x86_64-unknown-linux-musl/chun /usr/local/bin/</code></pre>
+        <button class="copy" data-copy="curl -LO https://github.com/lesliesrussell/chun/releases/download/v0.1.0/chun-0.1.0-x86_64-unknown-linux-musl.tar.gz&#10;tar xzf chun-0.1.0-x86_64-unknown-linux-musl.tar.gz&#10;sudo install chun-0.1.0-x86_64-unknown-linux-musl/chun /usr/local/bin/">Copy</button>
+        <p class="note">One static binary that runs on any distribution. On arm64, use <code>aarch64</code> in place of <code>x86_64</code>. Checksums are in <a href="https://github.com/lesliesrussell/chun/releases/tag/v0.1.0">SHA256SUMS</a>.</p>
       </div>
     </div>
   </div>

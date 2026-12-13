@@ -23,19 +23,34 @@ chun build          # build/hello: one file, runs without Chez
 
 ## Install
 
-Release binaries are not published yet (see "Building from source"). The
-plan:
+<!-- chun-ktf.5 -->
+**Homebrew** (macOS on Apple Silicon, and Linux):
 
-- **macOS:** `brew install <tap>/chun`. Homebrew builds chun for your
-  macOS version. The release also has
-  `chun-<version>-aarch64-apple-darwin.tar.gz`, built on macOS 15, which
-  needs macOS 15 or newer on Apple Silicon.
-- **Linux:** a static binary
-  (`chun-<version>-x86_64-unknown-linux-musl.tar.gz`,
-  `chun-<version>-aarch64-unknown-linux-musl.tar.gz`) that runs on any
-  distribution. Check it against `SHA256SUMS`, unpack it and put `chun` on
-  your `PATH`.
-<!-- chun-ktf.4 -->
+```sh
+brew install lesliesrussell/chun/chun
+```
+
+On macOS, Homebrew builds chun from source against its own Chez Scheme, so
+it runs on your macOS version. On Linux it installs the static release
+binary.
+
+**Release binaries** are on the
+[releases page](https://github.com/lesliesrussell/chun/releases), with a
+`SHA256SUMS` file:
+
+- `chun-<version>-x86_64-unknown-linux-musl.tar.gz` and
+  `chun-<version>-aarch64-unknown-linux-musl.tar.gz`: static binaries that
+  run on any Linux distribution.
+- `chun-<version>-aarch64-apple-darwin.tar.gz`: built on macOS 15, so it
+  needs macOS 15 or newer on Apple Silicon. macOS may quarantine a
+  downloaded binary (it is not notarized), so prefer Homebrew there.
+
+```sh
+v=0.1.0 t=x86_64-unknown-linux-musl
+curl -LO https://github.com/lesliesrussell/chun/releases/download/v$v/chun-$v-$t.tar.gz
+tar xzf chun-$v-$t.tar.gz
+sudo install chun-$v-$t/chun /usr/local/bin/
+```
 
 ### Building from source
 
