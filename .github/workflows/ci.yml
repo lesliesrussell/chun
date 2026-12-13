@@ -1,0 +1,81 @@
+# chun-ktf.3
+# Every push and pull request: the full suite on macOS (Apple Silicon) and,
+# in the Alpine/musl builder, on Linux x86_64 and arm64, plus the static
+# end-to-end check. Weekly (and on demand): the tests that use the real
+# Akku index. No job is allowed to fail.
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS arm64
+    if: github.event_name != 'schedule'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Chez Scheme and just
+        run: |
+          brew install chezscheme just
+          chez --version
+      - name: Rust toolchain
+        run: rustup component add rustfmt clippy
+      - name: fmt-check, lint, test, build
+        run: just check
+      - name: Spike acceptance (Chez hidden)
+        run: just spike-test
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ENGINE: docker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - uses: docker/setup-buildx-action@v3
+      - name: Builder image (Alpine, musl, Chez 10.4.1, Rust)
+        uses: docker/build-push-action@v6
+        with:
+          context: ci
+          file: ci/musl-builder.Containerfile
+          tags: chun-musl-builder:latest
+          load: true
+          cache-from: type=gha,scope=builder-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=builder-${{ matrix.arch }}
+      - name: Test suite on Linux
+        run: just test-linux
+      - name: End-to-end, static binaries
+        run: just e2e-linux
+
+  network:
+    name: Real Akku index
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install chezscheme just
+      - run: just test-network
