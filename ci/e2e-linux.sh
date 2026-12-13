@@ -62,6 +62,7 @@ done
 
 echo "==> run the executables where there is nothing else"
 printf 'FROM scratch\nCOPY demo-chun-e2e-cc demo-chun-e2e-cc-alpine chun /\n' > "$out/Containerfile"
+cp "$out/Containerfile" "$out/Dockerfile" # chun-ktf.3: docker only reads Dockerfile
 $ENGINE build ${PLAT[@]+"${PLAT[@]}"} -q -t chun-e2e-scratch:latest$SUF "$out" >/dev/null
 for d in demo-chun-e2e-cc demo-chun-e2e-cc-alpine; do
     got=$($ENGINE run ${PLAT[@]+"${PLAT[@]}"} --rm chun-e2e-scratch:latest$SUF "/$d" Linux)
