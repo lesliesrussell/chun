@@ -215,6 +215,39 @@
               (loop))))))
     (exit 0))
 
+  ;; Read Akku.manifest as data. The import and any other top-level forms
+  ;; are inert. Only the single akku-package declaration supplies metadata.
+  (define (cmd-akku-manifest libs opts rest)
+    (let ([decl
+           (call-with-input-file (car rest)
+             (lambda (in)
+               (let loop ([found #f])
+                 (let ([x (read in)])
+                   (cond
+                     [(eof-object? x) found]
+                     [(and (pair? x) (eq? (car x) 'akku-package))
+                      (when found (error 'Akku.manifest "multiple akku-package declarations"))
+                      (loop x)]
+                     [else (loop found)])))))])
+      (define (safe text)
+        (unless (and (string? text)
+                     (> (string-length text) 0)
+                     (not (exists char-iso-control? (string->list text))))
+          (error 'Akku.manifest "expected a non-empty string without control characters" text))
+        text)
+      (unless (and (list? decl) (>= (length decl) 2)
+                   (list? (cadr decl)) (= (length (cadr decl)) 2))
+        (error 'Akku.manifest "expected (akku-package (name version) ...)"))
+      (let ([identity (cadr decl)])
+        (printf "P\t~a\t~a~%" (safe (name->string (car identity))) (safe (cadr identity))))
+      (for-each
+        (lambda (d)
+          (unless (and (list? d) (= (length d) 2))
+            (error 'Akku.manifest "expected (name range) in depends" d))
+          (printf "D\t~a\t~a~%" (safe (name->string (car d))) (safe (cadr d))))
+        (or (field 'depends (cddr decl)) '())))
+    (exit 0))
+
   ;; scan-libs: rest = (root relpath ...). For each file prints
   ;;   L <relpath> <component> ...   for (library (name ...) ...)
   ;;   R7 <relpath>                  for (define-library ...)
@@ -528,6 +561,7 @@
           (cons "build" cmd-build)
           (cons "test-prepare" cmd-test-prepare)
           (cons "akku-index" cmd-akku-index)
+          (cons "akku-manifest" cmd-akku-manifest)
           (cons "scan-libs" cmd-scan-libs)
           (cons "r7-translate" cmd-r7-translate))) ; chun-ul5
 

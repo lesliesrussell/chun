@@ -53,6 +53,15 @@ struct Lib {
 }
 
 pub fn install(state: &Path, cache: &Path, pkgs: &[Locked]) -> Result<(), String> {
+    install_with_mode(state, cache, pkgs, false)
+}
+
+pub fn install_with_mode(
+    state: &Path,
+    cache: &Path,
+    pkgs: &[Locked],
+    offline: bool,
+) -> Result<(), String> {
     let deps = state.join("deps");
     let src_root = deps.join("src");
     let new_lib = deps.join("lib.new");
@@ -64,11 +73,33 @@ pub fn install(state: &Path, cache: &Path, pkgs: &[Locked]) -> Result<(), String
     let mut owners: BTreeMap<PathBuf, (String, bool)> = BTreeMap::new();
     let mut names: Vec<String> = Vec::new(); // chun-ul5: for (akku metadata)
     for p in pkgs {
-        let bytes = archive(cache, p)?;
         let dir = src_root.join(dir_name(p));
-        extract(&bytes, &p.url, &dir)
-            .map_err(|e| format!("{}: cannot unpack {}: {e}", p.name, p.url))?;
-        names.extend(place(p, &dir, &new_lib, &mut owners)?);
+        if let Some(git) = &p.git {
+            super::git_cache::materialize(cache, p, &dir, offline)?;
+            let root = super::git_cache::package_root(&dir, git.source.subdir.as_deref())?;
+            let manifest = super::git_manifest::Manifest::read(&root, &p.url, Some(&p.name))?;
+            let translation = src_root.join(format!("{}~r7", dir_name(p)));
+            for (i, lib_root) in manifest.roots.iter().enumerate() {
+                names.extend(place(
+                    p,
+                    lib_root,
+                    &new_lib,
+                    &translation.join(i.to_string()),
+                    &mut owners,
+                )?);
+            }
+        } else {
+            let bytes = archive(cache, p, offline)?;
+            extract(&bytes, &p.url, &dir)
+                .map_err(|e| format!("{}: cannot unpack {}: {e}", p.name, p.url))?;
+            names.extend(place(
+                p,
+                &dir,
+                &new_lib,
+                &src_root.join(format!("{}~r7", dir_name(p))),
+                &mut owners,
+            )?);
+        }
     }
     write_metadata(&new_lib, &mut names, &owners)?;
     let lib = deps.join("lib");
@@ -102,13 +133,19 @@ fn dir_name(p: &Locked) -> String {
 }
 
 /// The archive's bytes, from the cache or the network, verified.
-fn archive(cache: &Path, p: &Locked) -> Result<Vec<u8>, String> {
+fn archive(cache: &Path, p: &Locked, offline: bool) -> Result<Vec<u8>, String> {
     let dir = cache.join("akku").join("pkgs");
     let cached = dir.join(&p.sha256);
     if let Ok(b) = fs::read(&cached)
         && sha256_hex(&b) == p.sha256
     {
         return Ok(b);
+    }
+    if offline {
+        return Err(format!(
+            "{} ({}): archive missing or failed checksum verification in offline mode",
+            p.name, p.url
+        ));
     }
     let b = fetch(&p.url).map_err(|e| format!("{}@{}: {e}", p.name, p.version))?;
     let got = sha256_hex(&b);
@@ -225,6 +262,7 @@ fn place(
     p: &Locked,
     dir: &Path,
     lib: &Path,
+    translation: &Path,
     owners: &mut BTreeMap<PathBuf, (String, bool)>,
 ) -> Result<Vec<String>, String> {
     let mut files = Vec::new();
@@ -244,7 +282,7 @@ fn place(
     // chun-ul5: R7RS libraries are converted to R6RS (an R6RS library of the
     // same name in the package wins, as it was written for R6RS systems).
     let r7_ours: Vec<&String> = r7.iter().filter(|r| ours_tag(r)).collect();
-    let converted = translate(p, dir, &r7_ours)?;
+    let converted = translate(p, dir, translation, &r7_ours)?;
     for l in &converted {
         if !ours.iter().any(|o| o.name == l.name) {
             ours.push(l);
@@ -404,20 +442,17 @@ fn write_metadata(
 /// that cannot be converted is skipped with a warning naming it (packages
 /// often carry tests or files for other systems); if that leaves the package
 /// with no libraries at all, `place` fails.
-fn translate(p: &Locked, dir: &Path, rels: &[&String]) -> Result<Vec<Lib>, String> {
+fn translate(p: &Locked, dir: &Path, out_dir: &Path, rels: &[&String]) -> Result<Vec<Lib>, String> {
     if rels.is_empty() {
         return Ok(vec![]);
     }
-    let file_name = dir.file_name().unwrap_or_default().to_string_lossy();
-    let out_dir = dir.with_file_name(format!("{file_name}~r7"));
-    let _ = fs::remove_dir_all(&out_dir);
     let exe = std::env::current_exe().map_err(|e| format!("cannot locate chun: {e}"))?;
     let mut libs = Vec::new();
     for chunk in rels.chunks(200) {
         let out = Command::new(&exe)
             .args(["__driver", "r7-translate", "--"])
             .arg(dir)
-            .arg(&out_dir)
+            .arg(out_dir)
             .args(chunk.iter().map(|s| s.as_str()))
             .output()
             .map_err(|e| format!("converting R7RS libraries in {}: {e}", dir.display()))?;
@@ -438,7 +473,7 @@ fn translate(p: &Locked, dir: &Path, rels: &[&String]) -> Result<Vec<Lib>, Strin
                         rel: out_rel,
                         name: name.iter().map(|s| s.to_string()).collect(),
                         chez_specific: tag.is_some(),
-                        src: out_dir.clone(),
+                        src: out_dir.to_path_buf(),
                         r7_name: Some(orig.to_string()),
                     })
                 }

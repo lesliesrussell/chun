@@ -13,6 +13,7 @@ pub const STATE_DIR: &str = ".chun";
 pub struct Project {
     pub root: PathBuf,
     pub name: String,
+    pub version: Option<String>,
     pub entry: PathBuf,
     /// Source library directories, absolute.
     pub lib_dirs: Vec<PathBuf>,
@@ -146,6 +147,7 @@ impl Project {
         Ok(Project {
             root: root.to_path_buf(),
             name,
+            version: get("version"),
             entry,
             lib_dirs: libs.iter().map(|l| root.join(l)).collect(),
             deps,

@@ -5,6 +5,7 @@ pub mod akku;
 pub mod fetch;
 pub mod git;
 pub mod git_cache;
+pub mod git_manifest;
 pub mod install;
 pub mod lock;
 pub mod resolve;

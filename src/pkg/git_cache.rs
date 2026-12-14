@@ -231,3 +231,61 @@ mod tests {
         );
     }
 }
+
+/// Obtain locked content and take a private, verified snapshot for installation.
+pub fn materialize(
+    cache: &Path,
+    package: &super::lock::Locked,
+    dest: &Path,
+    offline: bool,
+) -> Result<(), String> {
+    let lock = package.git.as_ref().expect("Git package");
+    let context = |e: String| format!("{} ({}): {e}", package.name, package.url);
+    let cached = match lookup(cache, &package.sha256).map_err(context)? {
+        Some(path) => path,
+        None if offline => {
+            return Err(context(
+                "Git tree missing from cache in offline mode".into(),
+            ));
+        }
+        None => {
+            let repo = Repository::fetch(&cache.join("git"), &lock.source).map_err(|e| {
+                context(format!(
+                    "cannot restore locked Git commit {}: {e}",
+                    lock.commit
+                ))
+            })?;
+            if repo.commit != lock.commit {
+                return Err(context(format!(
+                    "Git ref {} moved or history was rewritten (locked {}, now {}); use chun update {} to accept the change",
+                    repo.reference, lock.commit, repo.commit, package.name
+                )));
+            }
+            let (hash, path) = store(cache, &repo).map_err(context)?;
+            if hash != package.sha256 {
+                return Err(context(format!(
+                    "Git tree hash mismatch: expected {}, got {hash}",
+                    package.sha256
+                )));
+            }
+            path
+        }
+    };
+    fs::create_dir(dest).map_err(|e| context(e.to_string()))?;
+    visit(&cached, &cached, &mut |from, rel, meta| {
+        let to = dest.join(rel);
+        if meta.is_dir() {
+            fs::create_dir(to)
+        } else if meta.is_symlink() {
+            fs::read_link(from).and_then(|target| symlink(target, to))
+        } else {
+            fs::copy(from, to).map(|_| ())
+        }
+        .map_err(|e| e.to_string())
+    })
+    .map_err(context)?;
+    if hash_tree(dest).map_err(context)? != package.sha256 {
+        return Err(context("Git cache tree changed during installation".into()));
+    }
+    Ok(())
+}
