@@ -42,6 +42,7 @@ enum Outcome {
     Conflict(BTreeSet<String>),
 }
 
+#[cfg(test)]
 pub fn resolve(
     roots: &BTreeMap<String, Range>,
     pins: &BTreeMap<String, String>,
@@ -53,14 +54,26 @@ pub fn resolve(
 // chun-01y
 /// Like `resolve`, but packages in `hold` must keep exactly that version
 /// (for `chun update <pkg>`, which moves nothing else).
+#[cfg(test)]
 pub fn resolve_held(
     roots: &BTreeMap<String, Range>,
     pins: &BTreeMap<String, String>,
     hold: &BTreeMap<String, String>,
     reg: &dyn Registry,
 ) -> Result<Vec<Release>, String> {
+    resolve_requirements(roots, &[], pins, hold, reg)
+}
+
+pub fn resolve_requirements(
+    roots: &BTreeMap<String, Range>,
+    extra: &[(String, Range, String)],
+    pins: &BTreeMap<String, String>,
+    hold: &BTreeMap<String, String>,
+    reg: &dyn Registry,
+) -> Result<Vec<Release>, String> {
     let mut s = Search {
         roots,
+        extra,
         pins,
         hold,
         reg,
@@ -79,6 +92,7 @@ pub fn resolve_held(
 // chun-01y
 struct Search<'a> {
     roots: &'a BTreeMap<String, Range>,
+    extra: &'a [(String, Range, String)],
     pins: &'a BTreeMap<String, String>,
     hold: &'a BTreeMap<String, String>,
     reg: &'a dyn Registry,
@@ -124,7 +138,7 @@ impl Search<'_> {
                 "dependency resolution gave up after {STEP_BUDGET} steps\n  hint: narrow the version ranges in chun.toml"
             ));
         }
-        let cons = constraints(self.roots, chosen);
+        let cons = constraints(self.roots, self.extra, chosen);
         // Next undecided package, in name order (BTreeMap keys are sorted).
         let Some(name) = cons.keys().find(|n| !chosen.contains_key(*n)).cloned() else {
             return Ok(Outcome::Solved);
@@ -205,12 +219,22 @@ fn blame(cs: &[Con]) -> BTreeSet<String> {
     cs.iter().filter_map(|c| c.by.clone()).collect()
 }
 
-fn constraints(roots: &BTreeMap<String, Range>, chosen: &BTreeMap<String, Release>) -> Constraints {
+fn constraints(
+    roots: &BTreeMap<String, Range>,
+    extra: &[(String, Range, String)],
+    chosen: &BTreeMap<String, Release>,
+) -> Constraints {
     let mut cons: Constraints = BTreeMap::new();
     for (n, r) in roots {
         cons.entry(n.clone()).or_default().push(Con {
             range: r.clone(),
             by: None,
+        });
+    }
+    for (name, range, by) in extra {
+        cons.entry(name.clone()).or_default().push(Con {
+            range: range.clone(),
+            by: Some(by.clone()),
         });
     }
     for (n, rel) in chosen {
@@ -230,6 +254,9 @@ fn by_name(c: &Con) -> &str {
 
 fn not_in_index(name: &str, cs: &[Con], reg: &dyn Registry) -> String {
     let req: Vec<&str> = cs.iter().map(by_name).collect();
+    if let Some(message) = reg.unavailable(name, &req) {
+        return message;
+    }
     let mut msg = format!(
         "package `{name}` is not in the {} index (required by {})",
         reg.kind(),
@@ -362,6 +389,7 @@ mod tests {
         filler(&mut idx, &mut rs);
         let mut s = Search {
             roots: &roots(&rs),
+            extra: &[],
             pins: &BTreeMap::new(),
             hold: &BTreeMap::new(),
             reg: &Idx(idx),

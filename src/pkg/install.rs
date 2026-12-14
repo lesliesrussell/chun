@@ -79,6 +79,7 @@ pub fn install_with_mode(
             let root = super::git_cache::package_root(&dir, git.source.subdir.as_deref())?;
             let manifest = super::git_manifest::Manifest::read(&root, &p.url, Some(&p.name))?;
             let translation = src_root.join(format!("{}~r7", dir_name(p)));
+            let before = names.len();
             for (i, lib_root) in manifest.roots.iter().enumerate() {
                 names.extend(place(
                     p,
@@ -87,6 +88,9 @@ pub fn install_with_mode(
                     &translation.join(i.to_string()),
                     &mut owners,
                 )?);
+            }
+            if names.len() == before {
+                return Err(no_libraries(p));
             }
         } else {
             let bytes = archive(cache, p, offline)?;
@@ -299,11 +303,8 @@ fn place(
             ));
         }
     }
-    if ours.is_empty() {
-        return Err(format!(
-            "{}@{} contains no R6RS or R7RS libraries chun can install",
-            p.name, p.version
-        ));
+    if ours.is_empty() && p.git.is_none() {
+        return Err(no_libraries(p));
     }
 
     // 1. Copy the package tree under each prefix its library paths imply.
@@ -374,6 +375,13 @@ fn place(
         .iter()
         .map(|l| l.r7_name.clone().unwrap_or_else(|| scheme_name(&l.name)))
         .collect())
+}
+
+fn no_libraries(p: &Locked) -> String {
+    format!(
+        "{}@{} contains no R6RS or R7RS libraries chun can install",
+        p.name, p.version
+    )
 }
 
 /// chun-ul5: `(a b c)` written as R6RS identifiers: characters outside the

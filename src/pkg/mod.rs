@@ -8,6 +8,7 @@ pub mod git_cache;
 pub mod git_manifest;
 pub mod install;
 pub mod lock;
+pub mod mixed;
 pub mod resolve;
 pub mod semver;
 pub mod sig;
@@ -38,4 +39,7 @@ pub trait Registry {
     fn releases(&self, name: &str) -> Vec<&Release>;
     /// Names similar to `name`, for "did you mean" hints.
     fn suggest(&self, name: &str) -> Vec<String>;
+    fn unavailable(&self, _name: &str, _requirers: &[&str]) -> Option<String> {
+        None
+    }
 }

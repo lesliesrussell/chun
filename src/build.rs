@@ -166,6 +166,7 @@ pub fn main(args: &[String]) -> i32 {
         level.clone(),
     ];
     let _lock = project::lock(&p.state_dir()); // chun-01y
+    crate::add::prepare(&p, false);
     let dirs = p.library_dirs(&objdir, &[]);
     project::prune_stale_objects(&dirs); // chun-icx
     dargs.extend(project::lib_args(&dirs, &objdir));

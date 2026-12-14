@@ -6,6 +6,10 @@ use crate::{chez, fail};
 use std::path::PathBuf;
 
 pub fn main(args: &[String]) -> i32 {
+    let (offline, args) = match args.split_first() {
+        Some((flag, rest)) if flag == "--offline" => (true, rest),
+        _ => (false, args),
+    };
     let cwd = std::env::current_dir().unwrap();
     let project = match Project::find(&cwd) {
         Some(Ok(p)) => Some(p),
@@ -32,6 +36,7 @@ pub fn main(args: &[String]) -> i32 {
     });
     let (dirs, objdir) = match &project {
         Some(p) => {
+            crate::add::prepare(p, offline);
             let objdir = p.state_dir().join("obj");
             (p.library_dirs(&objdir, &[]), objdir)
         }

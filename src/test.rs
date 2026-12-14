@@ -108,6 +108,7 @@ pub fn main(args: &[String]) -> i32 {
         extra.push(p.root.join("test"));
     }
     let lock = project::lock(&p.state_dir()); // chun-01y: until imports are compiled
+    crate::add::prepare(&p, false);
     let objdir = p.state_dir().join("obj");
     let dirs = p.library_dirs(&objdir, &extra);
     project::prune_stale_objects(&dirs); // chun-icx
