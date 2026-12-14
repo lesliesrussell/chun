@@ -12,6 +12,7 @@ release notes, so every release needs one here before it is tagged.
 - Added the built-in `(chun json)` module for parsing and serializing JSON.
 - Added the built-in `(chun sqlite)` module for synchronous SQLite queries.
 - Added the built-in `(chun http)` server with routing and streamed responses.
+- HTTP and HTTPS servers print their listening URL and actual port on startup.
 - Added WebSocket upgrades and rooms in `(chun websocket)`.
 - Added outbound HTTP with `fetch`, redirects, and request deadlines.
 - Added verified HTTPS client connections and HTTPS serving through `(chun tls)`.

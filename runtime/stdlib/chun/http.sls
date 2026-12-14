@@ -783,7 +783,15 @@
       (unless (and (string? host) (fixnum? port) (<= 0 port 65535) (procedure? ready))
         (error 'serve "invalid listener options"))
       (let ([listener (io-listen host port (if tls (tls-context-handle 'serve tls 'server) 0))])
-        (ready (io-port listener))
+        (let* ([bound-port (io-port listener)]
+               [url-host (cond [(string=? host "0.0.0.0") "127.0.0.1"]
+                               [(string=? host "::") "[::1]"]
+                               [(memv #\: (string->list host)) (string-append "[" host "]")]
+                               [else host])]
+               [out (current-error-port)])
+          (fprintf out "Listening on ~a://~a:~d~%" (if tls "https" "http") url-host bound-port)
+          (flush-output-port out)
+          (ready bound-port))
         (io-run
           (lambda (event)
               (let* ([kind (vector-ref event 0)]

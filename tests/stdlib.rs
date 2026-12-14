@@ -107,7 +107,7 @@ fn http_serves_requests_in_run_and_petite() {
                  (lambda (request) (response "" 302 '(("Location" . "../stream/sub/path")))))
                (route "POST" "/preserve"
                  (lambda (request) (response "" 307 '(("Location" . "/items/saved?q=q"))))))
-  '(port . 0)
+  '(host . "0.0.0.0") '(port . 0)
   (cons 'ready (lambda (port)
     (set! origin (string-append "http://127.0.0.1:" (number->string port)))
     (call-with-output-file "ready" (lambda (out) (display port out))))))
@@ -116,12 +116,14 @@ fn http_serves_requests_in_run_and_petite() {
     ok(&sb.chun("api", &["build", "--petite"]));
     for (exe, args) in [(chun(), &["run"][..]), ("./build/api", &[][..])] {
         let ready = sb.path("api/ready");
+        let stderr = sb.path("api/server.stderr");
         let _ = std::fs::remove_file(&ready);
         let mut server = Server(
             Command::new(exe)
                 .args(args)
                 .current_dir(sb.path("api"))
                 .stdout(Stdio::null())
+                .stderr(std::fs::File::create(&stderr).unwrap())
                 .spawn()
                 .unwrap(),
         );
@@ -136,6 +138,10 @@ fn http_serves_requests_in_run_and_petite() {
             assert!(Instant::now() < deadline, "server did not report a port");
             sleep(Duration::from_millis(20));
         };
+        assert_eq!(
+            std::fs::read_to_string(&stderr).unwrap(),
+            format!("Listening on http://127.0.0.1:{port}\n")
+        );
         let text = request(port, b"POST /items/a%2fb?q=x+y HTTP/1.1\r\nHost: localhost\r\nx-test: yes\r\nContent-Length: 4\r\n\r\ntrue");
         assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text}");
         assert!(text.ends_with(r#"["a/b","x y","yes",true]"#), "{text}");
@@ -334,9 +340,11 @@ fn https_serves_and_fetches_with_verified_certificates() {
 "#,
     );
     ok(&sb.chun("api", &["build", "--petite"]));
+    let stderr = sb.path("api/server.stderr");
     let mut server = Command::new("./build/api")
         .current_dir(sb.path("api"))
         .stdout(Stdio::piped())
+        .stderr(std::fs::File::create(&stderr).unwrap())
         .spawn()
         .unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -345,6 +353,10 @@ fn https_serves_and_fetches_with_verified_certificates() {
             .read_line(&mut port)
             .unwrap();
         port.trim().parse::<u16>().expect("HTTPS server port");
+        assert_eq!(
+            std::fs::read_to_string(&stderr).unwrap(),
+            format!("Listening on https://127.0.0.1:{}\n", port.trim())
+        );
         ok(&sb.cmd_env(
             chun(),
             "api",

@@ -202,7 +202,9 @@ synchronously. SQLite works with `chun build --petite`.
 ```
 
 `serve` takes a request-to-response procedure and runs the shared I/O loop
-on the caller. The default address is `127.0.0.1:3000`. Read headers with
+on the caller. The default address is `127.0.0.1:3000`. After binding,
+`serve` prints the listening URL and actual port to stderr. For a wildcard
+bind, it prints the loopback URL for local access. Read headers with
 `request-header`, query parameters with `request-query`, and the body as
 bytes, text, or JSON. A route can end in `*` to capture the remaining path.
 `response` accepts a string, bytevector, or producer procedure. A producer
