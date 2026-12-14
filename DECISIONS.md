@@ -812,3 +812,44 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
 - Container checks pass the builder's platform to application builds and
   runtime containers. This keeps the native run reliable after an emulated
   run has pulled a different architecture under the same base image tag.
+
+## D25. Direct Git dependencies [decided]
+
+- A dependency is an Akku range or a Git source with a URL, one optional
+  selector (tag, branch, or full commit revision), an optional package
+  subdirectory, and an optional signing fingerprint. An omitted selector
+  means the remote's default branch. CLI ref names resolve to a tag or
+  branch, with an error when both exist. The gh shorthand expands to HTTPS.
+  Private repositories use the user's system Git authentication.
+- Resolve Git sources by commit, read chun.toml first and then Akku.manifest
+  as data, and use src with a warning when neither exists. Reuse Akku's
+  library placement and R7RS conversion. Resolve mixed graphs deterministically
+  and report conflicting requirements with their origins. Git selectors
+  identify sources directly, without version range solving.
+- Keep the Akku-only version 1 lock format readable and writable. Use
+  version 2 for mixed or Git-only locks. Each Git entry records its URL,
+  requested selector, resolved commit, canonical tree SHA-256, optional
+  subdirectory and fingerprint, and resolved dependency names. An entry's
+  concrete source is independent of how the user found it, so a future shelf
+  can supply the same Git source.
+- Store verified Git content in the per-user cache by tree SHA-256. The hash
+  covers sorted paths, file bytes, executable bits and symlink targets,
+  independent of timestamps and checkout configuration. Read tracked objects
+  through system Git with argument vectors. Reject path traversal and links
+  escaping the package root. Treat manifests, hooks and build scripts as data.
+- A warm locked install verifies content locally. An offline cache miss
+  identifies the dependency and URL. On a cold online install, resolve the
+  selector and fail if it moved or disappeared, then verify the pinned
+  content before use. Outdated checks the remote explicitly. Update can
+  accept a changed selector. This extends D10's covered-lock behavior to Git.
+- A named update holds every unmentioned lock entry in full, including Akku
+  archive URL, checksum and dependency edges. If a held entry must change,
+  report the conflict. An explicit --all releases all holds. Keep the
+  existing bare Akku update invocation for compatibility.
+- Trust exact repository URLs in the root chun.toml. On first use show the
+  URL, commit and tree hash and require confirmation or --yes. A fingerprint
+  requires a valid signature on the selected tag or commit from that key.
+  Akku index signature verification continues to apply to Akku dependencies.
+- Remove prunes the locked graph, tree displays each concrete source, and
+  cache list and clean manage the shared package cache. Local bare Git
+  fixtures exercise resolution and cache behavior without network access.
