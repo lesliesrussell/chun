@@ -21,14 +21,17 @@ Usage: chun <command> [args]
 
 Commands:
   init [dir]            Create a new project (in dir, or the current directory)
-  run [file] [args...]  Run a program (default: the manifest's entry)
+  run [file] [args...]  Run a program (default: the manifest's entry) [--offline]
                         [--watch] first: rerun when a source file changes
   build [-o PATH]       Build a self-contained executable (default: build/<name>)
                         [--petite] [--optimize-level 0-3]
-  add <pkg>[@range]...  Add packages from the Akku index (writes chun.lock)
-  install               Install dependencies (from chun.lock when it is current)
+  add <source>...       Add Akku packages or Git sources [--yes]
+  install               Install locked dependencies [--offline] [--yes]
   remove <pkg>...       Remove dependencies (and what only they needed)
-  update [pkg...]       Move dependencies to the newest versions their ranges allow
+  update [pkg...|--all] Refresh selected locked dependencies [--yes]
+  tree                  Show resolved dependencies and their sources
+  outdated              Check whether locked Git refs have moved
+  cache list|clean      List or clear cached package content
   test [FILTER...]      Run *.test.ss files in parallel [--json] [-j N] [--timeout S]
                         [--test-timeout MS] [--only] [--watch] [-v]
 
@@ -70,6 +73,9 @@ fn main() {
         // chun-5s2
         "remove" => add::remove(rest),
         "update" => add::update(rest),
+        "tree" => add::tree(rest),
+        "outdated" => add::outdated(rest),
+        "cache" => add::cache(rest),
         // Hidden: raw driver access, used by chun itself for child processes.
         "__driver" => chez::run_driver(rest),
         "-h" | "--help" | "help" => {

@@ -95,7 +95,10 @@ fn tag_add_run_build_and_offline_reinstall() {
     fs::remove_dir_all(s.path("demo/.chun")).unwrap();
     fs::rename(s.path("example-lib.git"), s.path("remote-away")).unwrap();
     assert_eq!(ok(&s.chun("demo", &["run", "--offline"])), "one");
-    fs::remove_dir_all(s.path(".cache/chun/git")).unwrap();
+    assert!(ok(&s.chun("demo", &["tree"])).contains(&format!("git {url} @ {}", &commit[..12])));
+    assert!(ok(&s.chun("demo", &["cache", "list"])).contains("git "));
+    ok(&s.chun("demo", &["cache", "clean"]));
+    assert!(ok(&s.chun("demo", &["cache", "list"])).is_empty());
     missing(
         &s.chun("demo", &["run", "--offline"]),
         &["example-lib", &url, "offline", "missing"],
@@ -140,6 +143,13 @@ fn moved_tag_and_rewritten_branch_fail_on_cold_install_but_rev_stays_pinned() {
     for project in ["tagged", "branched"] {
         ok(&s.chun(project, &["install", "--yes"]));
         assert!(lock(&s, project).contains(&first));
+    }
+    for project in ["tagged", "branched"] {
+        let out = ok(&s.chun(project, &["outdated"]));
+        assert!(
+            out.contains(&first) && out.contains(&second) && out.contains("moved"),
+            "{out}"
+        );
     }
     fs::remove_dir_all(s.path(".cache/chun/git")).unwrap();
     for project in ["tagged", "branched"] {

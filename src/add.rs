@@ -518,3 +518,128 @@ fn write(path: &std::path::Path, text: &str) {
         .and_then(|_| std::fs::rename(&tmp, path))
         .unwrap_or_else(|e| fail(&format!("cannot write {}: {e}", path.display()), None));
 }
+
+pub fn tree(args: &[String]) -> i32 {
+    if !args.is_empty() {
+        fail("usage: chun tree", None);
+    }
+    let p = project();
+    if p.deps.is_empty() {
+        println!("no dependencies");
+        return 0;
+    }
+    let lock = current_lock(&p);
+    let by_name: BTreeMap<_, _> = lock.packages.iter().map(|p| (p.name.as_str(), p)).collect();
+    let mut seen = BTreeSet::new();
+    let mut stack: Vec<_> = p.deps.keys().rev().map(|n| (n.as_str(), 0)).collect();
+    while let Some((name, depth)) = stack.pop() {
+        let package = by_name[name];
+        let source = package.git.as_ref().map_or_else(
+            || "akku".into(),
+            |g| format!("git {} @ {}", package.url, &g.commit[..12]),
+        );
+        let first = seen.insert(name);
+        println!(
+            "{}{}@{} [{}]{}",
+            "  ".repeat(depth),
+            name,
+            package.version,
+            source,
+            if first { "" } else { " (shown above)" }
+        );
+        if first {
+            stack.extend(package.deps.iter().rev().map(|n| (n.as_str(), depth + 1)));
+        }
+    }
+    0
+}
+
+pub fn outdated(args: &[String]) -> i32 {
+    if !args.is_empty() {
+        fail("usage: chun outdated", None);
+    }
+    let p = project();
+    if p.deps.is_empty() {
+        println!("no dependencies");
+        return 0;
+    }
+    let lock = prune_lock(&current_lock(&p), &p.deps);
+    let mut status = 0;
+    for package in &lock.packages {
+        let Some(git) = &package.git else {
+            continue;
+        };
+        if matches!(git.source.selector, crate::pkg::source::Selector::Rev(_)) {
+            println!("{}: pinned to {}", package.name, git.commit);
+            continue;
+        }
+        match crate::pkg::git::Repository::fetch(&cache_dir().join("git"), &git.source) {
+            Ok(repo) if repo.commit == git.commit => println!(
+                "{}: {} unchanged at {}",
+                package.name, repo.reference, git.commit
+            ),
+            Ok(repo) => println!(
+                "{}: {} moved from {} to {}",
+                package.name, repo.reference, git.commit, repo.commit
+            ),
+            Err(e) => {
+                eprintln!("error: {} ({}): {e}", package.name, package.url);
+                status = 1;
+            }
+        }
+    }
+    status
+}
+
+fn current_lock(p: &Project) -> Lock {
+    read_lock(p)
+        .filter(|l| satisfies(l, &p.deps))
+        .unwrap_or_else(|| {
+            fail(
+                "chun.lock does not cover this project",
+                Some("run chun install first"),
+            )
+        })
+}
+
+pub fn cache(args: &[String]) -> i32 {
+    let root = cache_dir();
+    match args {
+        [cmd] if cmd == "list" => {
+            for (source, dir) in [
+                ("akku", root.join("akku").join("pkgs")),
+                ("git", crate::pkg::git_cache::directory(&root)),
+            ] {
+                let entries = match std::fs::read_dir(&dir) {
+                    Ok(entries) => entries,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) => fail(&format!("cannot read {}: {e}", dir.display()), None),
+                };
+                let mut hashes = Vec::new();
+                for entry in entries {
+                    let entry = checked(entry.map_err(|e| e.to_string()));
+                    let hash = entry.file_name().to_string_lossy().into_owned();
+                    if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        hashes.push(hash);
+                    }
+                }
+                hashes.sort();
+                for hash in hashes {
+                    println!("{source} {hash}");
+                }
+            }
+        }
+        [cmd] if cmd == "clean" => {
+            for dir in [root.join("akku"), root.join("git")] {
+                match std::fs::remove_dir_all(&dir) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => fail(&format!("cannot clean {}: {e}", dir.display()), None),
+                }
+            }
+            println!("cleaned package cache");
+        }
+        _ => fail("usage: chun cache list | clean", None),
+    }
+    0
+}
