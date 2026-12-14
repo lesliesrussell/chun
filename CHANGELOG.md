@@ -9,6 +9,8 @@ release notes, so every release needs one here before it is tagged.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
 - Added the built-in `(chun json)` module for parsing and serializing JSON.
 - Added the built-in `(chun sqlite)` module for synchronous SQLite queries.
 - Added the built-in `(chun http)` server with routing and streamed responses.
