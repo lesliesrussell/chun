@@ -47,18 +47,34 @@ pub fn add(args: &[String]) -> i32 {
     let mut roots = p.deps.clone();
     let previous = read_lock(&p);
     let cache = cache_dir();
+    let mixed = roots.values().any(|d| matches!(d, Dependency::Git(_)))
+        || args
+            .iter()
+            .any(|arg| arg.starts_with("git:") || arg.starts_with("gh:"));
     let mut graph = Graph::new(&cache, previous.as_ref(), None);
     let mut index = None;
     let mut requested = BTreeMap::new();
     for arg in &args {
         let (name, requirement) = match checked(GitSource::cli(arg)) {
             Some(source) => {
-                let (name, source) = checked(graph.discover(&source));
+                let (name, source) = match graph.discover(&source) {
+                    Ok(found) => found,
+                    Err(e) => {
+                        drop(graph);
+                        fail(&e, None);
+                    }
+                };
                 (name, Dependency::Git(source))
             }
             None => {
                 if index.is_none() {
-                    index = Some(checked(AkkuIndex::fetch(&cache, &p.registry)));
+                    let index_result = if mixed {
+                        crate::pkg::git::TempDir::create(&std::env::temp_dir())
+                            .and_then(|stage| AkkuIndex::fetch(stage.path(), &p.registry))
+                    } else {
+                        AkkuIndex::fetch(&cache, &p.registry)
+                    };
+                    index = Some(checked(index_result));
                 }
                 let (name, range) = match arg.rsplit_once('@') {
                     Some((n, r)) if !n.is_empty() => (n.to_owned(), r.to_owned()),
@@ -575,7 +591,7 @@ pub fn outdated(args: &[String]) -> i32 {
             println!("{}: pinned to {}", package.name, git.commit);
             continue;
         }
-        match crate::pkg::git::Repository::fetch(&cache_dir().join("git"), &git.source) {
+        match crate::pkg::git::Repository::fetch(&git.source) {
             Ok(repo) if repo.commit == git.commit => println!(
                 "{}: {} unchanged at {}",
                 package.name, repo.reference, git.commit

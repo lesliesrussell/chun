@@ -73,7 +73,7 @@ impl Manifest {
         Ok(manifest)
     }
 
-    fn akku(root: &Path) -> Result<Self, String> {
+    pub(super) fn akku(root: &Path) -> Result<Self, String> {
         let output = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
             .args(["__driver", "akku-manifest", "--"])
             .arg(root.join("Akku.manifest"))

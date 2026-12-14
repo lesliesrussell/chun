@@ -13,6 +13,7 @@ pub mod resolve;
 pub mod semver;
 pub mod sig;
 pub mod source;
+pub mod submodules;
 
 use semver::{Range, Version};
 

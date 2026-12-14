@@ -837,8 +837,16 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
   independent of timestamps and checkout configuration. Read tracked objects
   through system Git with argument vectors. Reject path traversal and links
   escaping the package root. The cache uses private directories and rejects
-  corrupt content on use. Git submodule trees stay uninitialized. Treat
-  manifests, hooks and build scripts as data.
+  corrupt content on use. Reject gitlinks inside the package and a
+  .gitmodules file at the package root. For subdir dependencies, use
+  repository-root metadata to explain in-scope gitlinks and ignore sibling
+  gitlinks. Legacy empty directory markers outside the package contribute
+  only their paths and directory type to the hash. Stage all Git snapshots
+  until the graph passes these checks. Read bounded .gitmodules blobs for
+  diagnostics with includes disabled. Recursive cloning has a history of
+  security bugs and Chez packages rarely need submodules. A future design
+  could offer explicit opt-in. Treat manifests, hooks and build scripts
+  as data.
 - A warm locked install verifies content locally. An offline cache miss
   identifies the dependency and URL. On a cold online install, resolve the
   selector and fail if it moved or disappeared, then verify the pinned

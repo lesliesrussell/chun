@@ -154,7 +154,7 @@ PASS: e2e-linux</code></pre>
     <p>Build chun from source to add Git dependencies. Use system Git with <code>git:URL@REF</code> or GitHub shorthand <code>gh:OWNER/REPO@REF</code>. You can pin a tag, branch, or commit and select a package subdirectory in <code>chun.toml</code>.</p>
     <p>When resolving a new URL, chun shows the commit and tree SHA-256 before asking for approval. <code>--yes</code> records trust in noninteractive sessions. An optional fingerprint requires a valid signature on the tag or commit.</p>
     <p>Commit <code>chun.lock</code>. It pins the Git commit and tree checksum. With a matching lockfile and a warm cache, <code>chun run --offline</code> works in a fresh checkout. <code>chun tree</code> shows sources, <code>chun outdated</code> checks remote refs, and <code>chun update NAME</code> preserves other lock entries. Use <code>chun cache list</code> to see what is cached.</p>
-    <p><a href="https://github.com/lesliesrussell/chun#packages-from-git">Read the Git dependency guide and try a local install</a>.</p>
+    <p><a href="https://github.com/lesliesrussell/chun#packages-from-git">Read the Git dependency guide and try a local install</a>. chun refuses packages that use Git submodules.</p>
   </div>
   <figure class="file">
     <figcaption>chun.toml</figcaption>

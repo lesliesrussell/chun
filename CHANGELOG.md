@@ -28,6 +28,7 @@ release notes, so every release needs one here before it is tagged.
 - Fixed named updates to preserve the complete lock entries for unmentioned
   packages, including Akku archive URLs, checksums, and dependency edges.
 - Added a local chez-json-strict Git fixture to the Linux container checks.
+- Git installs refuse submodules in the selected package and report their paths before updating the cache or lockfile.
 
 ## [0.1.0] - 2026-12-13
 

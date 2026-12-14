@@ -1,7 +1,7 @@
 //! Collect direct Git sources and solve the resulting Akku requirements.
 
 use super::akku::AkkuIndex;
-use super::git::{Repository, TempDir};
+use super::git::Repository;
 use super::git_cache;
 use super::git_manifest::Manifest;
 use super::lock::{Lock, Locked, LockedGit};
@@ -22,6 +22,7 @@ pub struct Graph<'a> {
     git: BTreeMap<String, (Locked, String)>,
     pending: BTreeMap<String, (Locked, Manifest)>,
     extra: Vec<(String, Range, String)>,
+    snapshots: BTreeMap<String, git_cache::Snapshot>,
 }
 
 impl<'a> Graph<'a> {
@@ -33,6 +34,7 @@ impl<'a> Graph<'a> {
             git: BTreeMap::new(),
             pending: BTreeMap::new(),
             extra: Vec::new(),
+            snapshots: BTreeMap::new(),
         }
     }
 
@@ -52,27 +54,35 @@ impl<'a> Graph<'a> {
     }
 
     fn load(
-        &self,
+        &mut self,
         source: &GitSource,
         expected: Option<&str>,
         prior: Option<&Locked>,
     ) -> Result<(Locked, Manifest), String> {
-        let (source, commit, hash, path) = if let Some(prior) = prior {
-            let git = prior.git.as_ref().unwrap();
-            let stage = TempDir::create(&self.cache.join("git"))?;
-            let tree = stage.path().join("tree");
-            git_cache::materialize(self.cache, prior, &tree, false)?;
-            let root = git_cache::package_root(&tree, git.source.subdir.as_deref())?;
-            let manifest = Manifest::read(&root, &source.url, expected)?;
-            return Ok((prior.clone(), manifest));
+        let (git, snapshot) = if let Some(prior) = prior {
+            (
+                prior.git.as_ref().unwrap().clone(),
+                git_cache::locked_snapshot(self.cache, prior, false)?,
+            )
         } else {
-            let repo = Repository::fetch(&self.cache.join("git"), source)?;
-            repo.verify_signature()?;
-            let (hash, path) = git_cache::store(self.cache, &repo)?;
-            (repo.source.clone(), repo.commit.clone(), hash, path)
+            let repo = Repository::fetch(source)?;
+            let snapshot = git_cache::Snapshot::fetch(&repo, expected, None)?;
+            (
+                LockedGit {
+                    source: repo.source.clone(),
+                    commit: repo.commit.clone(),
+                },
+                snapshot,
+            )
         };
-        let root = git_cache::package_root(&path, source.subdir.as_deref())?;
-        let manifest = Manifest::read(&root, &source.url, expected)?;
+        let root = git_cache::package_root(&snapshot.path, git.source.subdir.as_deref())?;
+        let manifest = Manifest::read(&root, &git.source.url, expected)?;
+        let hash = snapshot.hash.clone();
+        self.snapshots.insert(hash.clone(), snapshot);
+        if let Some(prior) = prior {
+            return Ok((prior.clone(), manifest));
+        }
+        let source = &git.source;
         if manifest.inferred {
             eprintln!(
                 "warning: {} has no chun.toml or Akku.manifest; using src as its library root",
@@ -88,7 +98,7 @@ impl<'a> Graph<'a> {
             url: source.url.clone(),
             sha256: hash,
             deps: manifest.deps.keys().cloned().collect(),
-            git: Some(LockedGit { source, commit }),
+            git: Some(git),
         };
         Ok((package, manifest))
     }
@@ -128,7 +138,9 @@ impl<'a> Graph<'a> {
             {
                 (p, m)
             }
-            _ => self.load(source, Some(name), matching.filter(|_| use_pin))?,
+            _ => self
+                .load(source, Some(name), matching.filter(|_| use_pin))
+                .map_err(|e| format!("{e}\n  Required by {by}"))?,
         };
         self.git.insert(name.into(), (package, by.into()));
         for (dependency, requirement) in manifest.deps {
@@ -266,6 +278,9 @@ impl<'a> Graph<'a> {
             }
         }
         lock.packages.sort_by(|a, b| a.name.cmp(&b.name));
+        for snapshot in self.snapshots.values() {
+            snapshot.publish(self.cache)?;
+        }
         Ok((lock, index))
     }
 }

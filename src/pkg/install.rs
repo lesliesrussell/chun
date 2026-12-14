@@ -62,6 +62,26 @@ pub fn install_with_mode(
     pkgs: &[Locked],
     offline: bool,
 ) -> Result<(), String> {
+    // Check all Git sources before publishing snapshots or fetching Akku archives.
+    let mut git_snapshots = pkgs
+        .iter()
+        .filter(|p| p.git.is_some())
+        .map(|p| {
+            let snapshot = super::git_cache::locked_snapshot(cache, p, offline).map_err(|e| {
+                let required_by = pkgs
+                    .iter()
+                    .filter(|parent| parent.deps.contains(&p.name))
+                    .map(|parent| parent.name.as_str())
+                    .collect::<Vec<_>>();
+                if required_by.is_empty() {
+                    e
+                } else {
+                    format!("{e}\n  Required by {}", required_by.join(", "))
+                }
+            })?;
+            Ok((p.name.as_str(), snapshot))
+        })
+        .collect::<Result<BTreeMap<_, _>, String>>()?;
     let deps = state.join("deps");
     let src_root = deps.join("src");
     let new_lib = deps.join("lib.new");
@@ -76,7 +96,9 @@ pub fn install_with_mode(
         let dir = src_root.join(i.to_string());
         let translation = src_root.join(format!("{i}~r7"));
         if let Some(git) = &p.git {
-            super::git_cache::materialize(cache, p, &dir, offline)?;
+            let snapshot = git_snapshots.remove(p.name.as_str()).unwrap();
+            snapshot.copy_to(&dir)?;
+            snapshot.publish(cache)?;
             let root = super::git_cache::package_root(&dir, git.source.subdir.as_deref())?;
             let manifest = super::git_manifest::Manifest::read(&root, &p.url, Some(&p.name))?;
             let before = names.len();

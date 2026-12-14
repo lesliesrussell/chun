@@ -12,41 +12,76 @@ pub fn directory(cache: &Path) -> PathBuf {
     cache.join("git").join("trees")
 }
 
-pub fn store(cache: &Path, repo: &Repository) -> Result<(String, PathBuf), String> {
-    store_tree(cache, repo, None)
+pub struct Snapshot {
+    pub path: PathBuf,
+    pub hash: String,
+    stage: Option<TempDir>,
 }
 
-fn store_tree(
-    cache: &Path,
-    repo: &Repository,
-    expected: Option<&str>,
-) -> Result<(String, PathBuf), String> {
-    let trees = directory(cache);
-    let stage = TempDir::create(&trees)?;
-    let tree = stage.path().join("tree");
-    fs::create_dir(&tree).map_err(|e| e.to_string())?;
-    export(repo, &tree)?;
-    let hash = hash_tree(&tree)?;
-    if let Some(expected) = expected
-        && hash != expected
-    {
-        return Err(format!(
-            "Git tree hash mismatch: expected {expected}, got {hash}"
-        ));
+impl Snapshot {
+    pub fn fetch(
+        repo: &Repository,
+        name: Option<&str>,
+        expected: Option<&str>,
+    ) -> Result<Self, String> {
+        let git_dir = repo.path();
+        let entries = git(&git_dir, &["ls-tree", "-rz", "--full-tree", &repo.commit])?;
+        super::submodules::check(repo, &entries, name)?;
+        repo.verify_signature()?;
+        let stage = TempDir::create(&std::env::temp_dir())?;
+        let path = stage.path().join("tree");
+        fs::create_dir(&path).map_err(|e| e.to_string())?;
+        export(repo, &entries, &path)?;
+        let hash = hash_tree(&path)?;
+        if let Some(expected) = expected
+            && hash != expected
+        {
+            return Err(format!(
+                "Git tree hash mismatch: expected {expected}, got {hash}"
+            ));
+        }
+        package_root(&path, repo.source.subdir.as_deref())?;
+        Ok(Self {
+            path,
+            hash,
+            stage: Some(stage),
+        })
     }
-    package_root(&tree, repo.source.subdir.as_deref())?;
-    let dest = trees.join(&hash);
-    if lookup(cache, &hash)?.is_none() {
+
+    pub fn publish(&self, cache: &Path) -> Result<(), String> {
+        if self.stage.is_none() || lookup(cache, &self.hash)?.is_some() {
+            return Ok(());
+        }
+        let trees = directory(cache);
+        let stage = TempDir::create(&trees)?;
+        let tree = stage.path().join("tree");
+        self.copy_to(&tree)?;
+        let dest = trees.join(&self.hash);
         match fs::rename(&tree, &dest) {
-            Ok(()) => {}
-            Err(e) => {
-                if lookup(cache, &hash)?.is_none() {
-                    return Err(format!("cannot cache Git tree {hash}: {e}"));
-                }
-            }
+            Ok(()) => Ok(()),
+            Err(_) if lookup(cache, &self.hash)?.is_some() => Ok(()),
+            Err(e) => Err(format!("cannot cache Git tree {}: {e}", self.hash)),
         }
     }
-    Ok((hash, dest))
+
+    pub fn copy_to(&self, dest: &Path) -> Result<(), String> {
+        fs::create_dir(dest).map_err(|e| e.to_string())?;
+        visit(&self.path, &self.path, &mut |from, rel, meta| {
+            let to = dest.join(rel);
+            if meta.is_dir() {
+                fs::create_dir(to)
+            } else if meta.is_symlink() {
+                fs::read_link(from).and_then(|target| symlink(target, to))
+            } else {
+                fs::copy(from, to).map(|_| ())
+            }
+            .map_err(|e| e.to_string())
+        })?;
+        if hash_tree(dest)? != self.hash {
+            return Err("Git cache tree changed during installation".into());
+        }
+        Ok(())
+    }
 }
 
 pub fn lookup(cache: &Path, hash: &str) -> Result<Option<PathBuf>, String> {
@@ -59,9 +94,8 @@ pub fn lookup(cache: &Path, hash: &str) -> Result<Option<PathBuf>, String> {
     }
 }
 
-fn export(repo: &Repository, tree: &Path) -> Result<(), String> {
+fn export(repo: &Repository, entries: &[u8], tree: &Path) -> Result<(), String> {
     let git_dir = repo.path();
-    let entries = git(&git_dir, &["ls-tree", "-rz", "--full-tree", &repo.commit])?;
     let mut links = Vec::new();
     let mut paths = BTreeMap::new();
     for entry in entries.split(|b| *b == 0).filter(|e| !e.is_empty()) {
@@ -88,7 +122,7 @@ fn export(repo: &Repository, tree: &Path) -> Result<(), String> {
         let dest = tree.join(name);
         fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
         if kind == "commit" && mode == "160000" {
-            // A checkout without submodule initialization has an empty directory.
+            // Gitlinks outside the package root retain the legacy empty path marker.
             fs::create_dir(&dest).map_err(|e| format!("cannot create {name}: {e}"))?;
             continue;
         }
@@ -236,63 +270,86 @@ fn visit(
     Ok(())
 }
 
-/// Obtain locked content and take a private, verified snapshot for installation.
-pub fn materialize(
+/// Verify a locked snapshot or fetch it into temporary storage.
+pub fn locked_snapshot(
     cache: &Path,
     package: &super::lock::Locked,
-    dest: &Path,
     offline: bool,
-) -> Result<(), String> {
+) -> Result<Snapshot, String> {
     let lock = package.git.as_ref().expect("Git package");
     let context = |e: String| format!("{} ({}): {e}", package.name, package.url);
-    let cached = match lookup(cache, &package.sha256).map_err(context)? {
-        Some(path) => path,
-        None if offline => {
-            return Err(context(
-                "Git tree missing from cache in offline mode".into(),
-            ));
-        }
-        None => {
-            let repo = Repository::fetch(&cache.join("git"), &lock.source).map_err(|e| {
-                context(format!(
-                    "cannot restore locked Git commit {}: {e}",
-                    lock.commit
-                ))
-            })?;
-            if repo.commit != lock.commit {
-                return Err(context(format!(
-                    "Git ref {} moved or history was rewritten (locked {}, now {}); use chun update {} to accept the change",
-                    repo.reference, lock.commit, repo.commit, package.name
-                )));
-            }
-            repo.verify_signature().map_err(context)?;
-            store_tree(cache, &repo, Some(&package.sha256))
-                .map_err(context)?
-                .1
-        }
-    };
-    fs::create_dir(dest).map_err(|e| context(e.to_string()))?;
-    visit(&cached, &cached, &mut |from, rel, meta| {
-        let to = dest.join(rel);
-        if meta.is_dir() {
-            fs::create_dir(to)
-        } else if meta.is_symlink() {
-            fs::read_link(from).and_then(|target| symlink(target, to))
-        } else {
-            fs::copy(from, to).map(|_| ())
-        }
-        .map_err(|e| e.to_string())
-    })
-    .map_err(context)?;
-    if hash_tree(dest).map_err(context)? != package.sha256 {
-        return Err(context("Git cache tree changed during installation".into()));
+    if let Some(path) = lookup(cache, &package.sha256).map_err(context)? {
+        super::submodules::check_cached(&path, package)?;
+        return Ok(Snapshot {
+            path,
+            hash: package.sha256.clone(),
+            stage: None,
+        });
     }
-    Ok(())
+    if offline {
+        return Err(context(
+            "Git tree missing from cache in offline mode".into(),
+        ));
+    }
+    let repo = Repository::fetch(&lock.source).map_err(|e| {
+        context(format!(
+            "cannot restore locked Git commit {}: {e}",
+            lock.commit
+        ))
+    })?;
+    if repo.commit != lock.commit {
+        return Err(context(format!(
+            "Git ref {} moved or history was rewritten (locked {}, now {}); use chun update {} to accept the change",
+            repo.reference, lock.commit, repo.commit, package.name
+        )));
+    }
+    Snapshot::fetch(&repo, Some(&package.name), Some(&package.sha256))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_legacy_cached_gitlink_offline() {
+        use crate::pkg::lock::{Locked, LockedGit};
+        use crate::pkg::source::{GitSource, Selector};
+        let temp = TempDir::create(&std::env::temp_dir()).unwrap();
+        let cache = temp.path();
+        let tree = directory(cache).join("legacy");
+        fs::create_dir_all(tree.join("src/assets")).unwrap();
+        fs::write(tree.join("src/example.sls"), "library").unwrap();
+        let sha256 = hash_tree(&tree).unwrap();
+        fs::rename(&tree, directory(cache).join(&sha256)).unwrap();
+        let url = "file:///unavailable".to_owned();
+        let package = Locked {
+            name: "example".into(),
+            version: "1.0.0".into(),
+            url: url.clone(),
+            sha256,
+            deps: vec![],
+            git: Some(LockedGit {
+                source: GitSource {
+                    url,
+                    selector: Selector::Default,
+                    subdir: None,
+                    verify: None,
+                },
+                commit: "a".repeat(40),
+            }),
+        };
+        let Err(error) = locked_snapshot(cache, &package, true) else {
+            panic!("legacy gitlink was accepted");
+        };
+        for detail in [
+            "chun does not support Git submodules",
+            "src/assets",
+            &package.url,
+            &"a".repeat(40),
+        ] {
+            assert!(error.contains(detail), "{error}");
+        }
+    }
 
     #[test]
     fn verifies_cache_content_and_rejects_escaping_links() {

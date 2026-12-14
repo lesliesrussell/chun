@@ -347,7 +347,7 @@ chun reads `chun.toml` or `Akku.manifest` from the selected package directory.
 If both are absent, it warns and uses `src` as the library root. A Git package
 can depend on Akku packages or other Git packages. R7RS libraries use the
 same conversion as Akku packages. Package manifests and build scripts are
-data during resolution and installation. Git submodules stay uninitialized.
+data during resolution and installation.
 
 When resolving a new Git URL, chun displays the URL, commit and tree
 SHA-256 and prompts `Trust this Git repository? [y/N]`. Use `--yes` with `add`, `install` or `update` to
@@ -383,6 +383,22 @@ online install can refill the cache if the locked source is still available
 and its content matches.
 `chun cache clean` clears cached package content for all projects.
 The cache lives under `$XDG_CACHE_HOME/chun` or `~/.cache/chun`.
+
+### Submodules
+
+chun deliberately refuses packages that use Git submodules. Chez packages
+rarely need them, and recursive clones have a history of security bugs.
+[Git security advisory](https://github.blog/open-source/git/securing-git-addressing-5-new-vulnerabilities/)
+
+The error says `chun does not support Git submodules` and identifies the
+package, its URL and commit, and the submodule paths with URLs when readable.
+A `.gitmodules` file at the package root also triggers the error. With
+`subdir`, gitlinks in sibling directories are allowed. chun can read
+repository-root `.gitmodules` to identify gitlinks inside the selected
+package.
+
+Depend on the submodule’s repository directly, or use a fork or release
+that has the files vendored in.
 
 ### Try a local Git install
 

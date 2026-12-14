@@ -49,9 +49,9 @@ pub struct Repository {
 }
 
 impl Repository {
-    pub fn fetch(work: &Path, source: &GitSource) -> Result<Self, String> {
+    pub fn fetch(source: &GitSource) -> Result<Self, String> {
         source.validate()?;
-        let stage = TempDir::create(work)?;
+        let stage = TempDir::create(&std::env::temp_dir())?;
         git(
             stage.path(),
             &[
@@ -90,8 +90,18 @@ impl Repository {
             Selector::Branch(name) => format!("refs/heads/{name}"),
             Selector::Rev(rev) => {
                 if git(&path, &["cat-file", "-e", rev]).is_err() {
-                    git(&path, &["fetch", "--no-tags", "--", &source.url, rev])
-                        .map_err(|e| format!("{}: cannot fetch revision {rev}: {e}", source.url))?;
+                    git(
+                        &path,
+                        &[
+                            "fetch",
+                            "--no-tags",
+                            "--no-recurse-submodules",
+                            "--",
+                            &source.url,
+                            rev,
+                        ],
+                    )
+                    .map_err(|e| format!("{}: cannot fetch revision {rev}: {e}", source.url))?;
                 }
                 rev.clone()
             }
@@ -204,6 +214,26 @@ pub fn git_output(path: &Path, args: &[&str]) -> Result<Output, String> {
             "core.hooksPath=/dev/null",
             "-c",
             "fetch.fsckObjects=true",
+            "-c",
+            "submodule.recurse=false",
+            "-c",
+            "fetch.recurseSubmodules=false",
+            // The package check handles this inert metadata, even when Git
+            // would refuse to use it for submodule operations.
+            "-c",
+            "fetch.fsck.gitmodulesName=ignore",
+            "-c",
+            "fetch.fsck.gitmodulesUrl=ignore",
+            "-c",
+            "fetch.fsck.gitmodulesPath=ignore",
+            "-c",
+            "fetch.fsck.gitmodulesParse=ignore",
+            "-c",
+            "fetch.fsck.gitmodulesLarge=ignore",
+            "-c",
+            "fetch.fsck.gitmodulesSymlink=ignore",
+            "-c",
+            "fetch.fsck.gitmodulesUpdate=ignore",
         ])
         .args(args)
         .stdin(Stdio::null());
@@ -268,7 +298,7 @@ mod tests {
                 subdir: None,
                 verify: None,
             };
-            let repo = Repository::fetch(root, &source).unwrap();
+            let repo = Repository::fetch(&source).unwrap();
             assert_eq!(repo.commit, head);
             assert_eq!(
                 git(

@@ -473,3 +473,251 @@ fn package_cli_cases_run_under_chun_test() {
         ],
     ));
 }
+
+fn submodule_commit(
+    s: &Sandbox,
+    repo: &str,
+    target: &str,
+    paths: &[&str],
+    config: Option<&str>,
+) -> String {
+    if let Some(config) = config {
+        s.write(&format!("{repo}/.gitmodules"), config);
+        git(s, repo, &["add", ".gitmodules"]);
+    }
+    for path in paths {
+        git(
+            s,
+            repo,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{target},{path}"),
+            ],
+        );
+    }
+    git(
+        s,
+        repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "submodule fixture",
+        ],
+    );
+    git(s, repo, &["push", &format!("../{repo}.git"), "main"]);
+    git(s, repo, &["rev-parse", "HEAD"])
+}
+
+fn refused_submodules(
+    s: &Sandbox,
+    args: &[&str],
+    url: &str,
+    commit: &str,
+    details: &[&str],
+) -> String {
+    let trace = s.path("git-trace");
+    let output = s.cmd_env(
+        common::chun(),
+        "demo",
+        args,
+        &[("GIT_TRACE", trace.to_str().unwrap())],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    missing(
+        &output,
+        &[
+            "example-lib",
+            url,
+            commit,
+            "chun does not support Git submodules",
+            "Depend on the submodule's repository directly",
+            "files vendored in",
+        ],
+    );
+    missing(&output, details);
+    assert!(!s.path("demo/chun.lock").exists());
+    assert!(!s.path(".cache/chun").exists());
+    let trace = fs::read_to_string(trace).unwrap();
+    assert!(
+        !trace.contains("submodule-remote.git")
+            && !trace.contains("submodule--helper")
+            && !trace.contains("run_command: git submodule"),
+        "{trace}"
+    );
+    stderr(&output)
+}
+
+#[test]
+fn refuses_gitlinks_and_standalone_gitmodules() {
+    for (has_link, has_file) in [(true, true), (true, false), (false, true)] {
+        let s = Sandbox::new("git-submodule");
+        let (remote, target) = fixture(&s, "submodule-remote", "", "");
+        let (url, _) = fixture(&s, "example-lib", "", "");
+        let config = format!("[submodule \"assets\"]\npath = assets\nurl = {remote}\n");
+        let paths = ["assets"];
+        let commit = submodule_commit(
+            &s,
+            "example-lib",
+            &target,
+            if has_link { &paths } else { &[] },
+            has_file.then_some(&config),
+        );
+        init(&s, "demo");
+        let mut details = vec!["assets"];
+        if has_file {
+            details.push(&remote);
+        }
+        refused_submodules(
+            &s,
+            &["add", "--yes", &format!("git:{url}@main")],
+            &url,
+            &commit,
+            &details,
+        );
+    }
+}
+
+#[test]
+fn scopes_gitlinks_to_the_package_subdir() {
+    for inside in [false, true] {
+        let s = Sandbox::new("git-submodule-scope");
+        let (remote, target) = fixture(&s, "submodule-remote", "", "");
+        let (url, _) = fixture(&s, "example-lib", "libs/package", "");
+        let path = if inside {
+            "libs/package/assets"
+        } else {
+            "libs/other/assets"
+        };
+        let config = format!("[submodule \"assets\"]\npath = {path}\nurl = {remote}\n");
+        let commit = submodule_commit(&s, "example-lib", &target, &[path], Some(&config));
+        init(&s, "demo");
+        manifest(
+            &s,
+            "demo",
+            &format!("example-lib = {{ git = \"{url}\", subdir = \"libs/package\" }}"),
+        );
+        if inside {
+            refused_submodules(&s, &["install", "--yes"], &url, &commit, &[path, &remote]);
+        } else {
+            ok(&s.chun("demo", &["install", "--yes"]));
+            ok(&s.chun("demo", &["install", "--offline"]));
+            ok(&s.chun("demo", &["cache", "clean"]));
+            ok(&s.chun("demo", &["install"]));
+        }
+    }
+}
+
+#[test]
+fn refuses_subdir_gitmodules_even_without_gitlinks() {
+    let s = Sandbox::new("git-submodule-local-marker");
+    let (url, previous) = fixture(&s, "example-lib", "libs/package", "");
+    s.write("example-lib/libs/package/.gitmodules", "[invalid section\n");
+    git(&s, "example-lib", &["add", "libs/package/.gitmodules"]);
+    let commit = submodule_commit(&s, "example-lib", &previous, &["unrelated"], None);
+    init(&s, "demo");
+    manifest(
+        &s,
+        "demo",
+        &format!("example-lib = {{ git = \"{url}\", subdir = \"libs/package\" }}"),
+    );
+    let error = refused_submodules(
+        &s,
+        &["install", "--yes"],
+        &url,
+        &commit,
+        &["libs/package/.gitmodules"],
+    );
+    assert!(!error.contains("unrelated"));
+}
+
+#[test]
+fn rejects_transitive_submodules_before_caching_the_parent() {
+    let s = Sandbox::new("git-submodule-transitive");
+    let (remote, target) = fixture(&s, "submodule-remote", "", "");
+    let (url, _) = fixture(&s, "example-lib", "", "");
+    let config = format!("[submodule \"assets\"]\npath = assets\nurl = {remote}\n");
+    let commit = submodule_commit(&s, "example-lib", &target, &["assets"], Some(&config));
+    let (parent, _) = fixture(
+        &s,
+        "parent",
+        "",
+        &format!("example-lib = {{ git = \"{url}\" }}"),
+    );
+    init(&s, "demo");
+    refused_submodules(
+        &s,
+        &["add", "--yes", &format!("git:{parent}")],
+        &url,
+        &commit,
+        &["Required by parent", "assets", &remote],
+    );
+}
+
+#[test]
+fn hostile_gitmodules_is_bounded_and_used_only_for_diagnostics() {
+    for huge in [false, true] {
+        let s = Sandbox::new("git-submodule-hostile");
+        let (_, target) = fixture(&s, "submodule-remote", "", "");
+        let (url, _) = fixture(&s, "example-lib", "", "");
+        let mut content = "[submodule \"../unsafe\"]\npath = dep:part\nurl = -unsafe-url\n\
+            [submodule \"outside\"]\npath = ../outside\nurl = -outside-url\n"
+            .to_owned();
+        if huge {
+            content.push_str(&"x".repeat(128 * 1024));
+        }
+        let commit = submodule_commit(&s, "example-lib", &target, &["dep:part"], Some(&content));
+        init(&s, "demo");
+        let error = refused_submodules(
+            &s,
+            &["add", "--yes", &format!("git:{url}@main")],
+            &url,
+            &commit,
+            &["dep:part"],
+        );
+        if huge {
+            assert!(!error.contains("-unsafe-url"));
+        } else {
+            assert!(
+                error.contains("-unsafe-url") && error.contains("../outside"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn locked_cold_install_refuses_submodules_without_rewriting_the_lock() {
+    let s = Sandbox::new("git-submodule-locked");
+    let (remote, target) = fixture(&s, "submodule-remote", "", "");
+    let (url, before) = fixture(&s, "example-lib", "", "");
+    init(&s, "demo");
+    ok(&s.chun("demo", &["add", "--yes", &format!("git:{url}@main")]));
+    let config = format!("[submodule \"assets\"]\npath = assets\nurl = {remote}\n");
+    let commit = submodule_commit(&s, "example-lib", &target, &["assets"], Some(&config));
+    // Simulate a lock created by a version that allowed this tree.
+    let old_lock = lock(&s, "demo").replace(&before, &commit);
+    s.write("demo/chun.lock", &old_lock);
+    ok(&s.chun("demo", &["cache", "clean"]));
+    let result = s.chun("demo", &["install"]);
+    assert_eq!(result.status.code(), Some(1));
+    missing(
+        &result,
+        &[
+            "example-lib",
+            &url,
+            &commit,
+            "assets",
+            &remote,
+            "chun does not support Git submodules",
+        ],
+    );
+    assert_eq!(lock(&s, "demo"), old_lock);
+    assert!(!s.path(".cache/chun/git").exists());
+}
