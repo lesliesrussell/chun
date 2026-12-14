@@ -267,8 +267,8 @@ work in `--petite` outputs.
 
 The static libraries and embedded CA bundle increase binary size. On local
 macOS arm64 release builds, `chun` grew from 10.31 MB in the 0.1.0 preview
-to 27.96 MB. The built example API is 10.98 MB on macOS and 26.6–26.7 MB
-on arm64 Linux, depending on the compiler used to link it.
+to 27.96 MB. The built example API is 10.98 MB on macOS, 26.6–26.7 MB
+on arm64 Linux, and 27.4 MB on x86_64 Linux.
 
 ## Tests
 

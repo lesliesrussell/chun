@@ -2,10 +2,11 @@
 # Called after e2e-linux.sh has built chun and the clean compiler images.
 set -euo pipefail
 out=$1
+platform=(--platform "$2")
 engine=${ENGINE:-podman}
 arch=${CHUN_ARCH:-}
-platform=(); suffix=""
-if [ -n "$arch" ]; then platform=(--platform "linux/$arch"); suffix="-$arch"; fi
+suffix=""
+if [ -n "$arch" ]; then suffix="-$arch"; fi
 fixtures="$PWD/tests/fixtures/tls"
 server=""
 cleanup() {
@@ -40,13 +41,14 @@ scratch="chun-e2e-runtime-scratch:latest$suffix"
 check() {
     local image=$1 binary=$2
     shift 2
-    local args=() certificate=() port
+    local args=() certificate=() cert_mount=() port
     if [ "$#" -ne 0 ]; then
         args=(/certs/localhost.pem /certs/localhost-key.pem)
         certificate=("$fixtures/localhost.pem")
+        cert_mount=(-v "$fixtures":/certs:ro)
     fi
     server=$("$engine" run ${platform[@]+"${platform[@]}"} -d -p 127.0.0.1::3000 \
-        -v "$fixtures":/certs:ro ${mount[@]+"${mount[@]}"} "$image" "/$binary" ${args[@]+"${args[@]}"})
+        ${cert_mount[@]+"${cert_mount[@]}"} ${mount[@]+"${mount[@]}"} "$image" "/$binary" ${args[@]+"${args[@]}"})
     port=$("$engine" port "$server" 3000/tcp)
     if ! python3 ci/runtime-client.py "${port##*:}" ${certificate[@]+"${certificate[@]}"}; then
         "$engine" logs "$server" >&2 || true

@@ -30,7 +30,7 @@ def check(port, cert):
         try:
             assert request(connection, "GET", "/") == b"chun api"
             break
-        except ConnectionError:
+        except (ConnectionError, TimeoutError, ssl.SSLEOFError):
             connection.close()
             if time.monotonic() >= deadline:
                 raise

@@ -22,6 +22,13 @@ BUILDER=${CHUN_BUILDER_IMAGE:-chun-musl-builder:latest$SUF}
 STEPS=${CHUN_E2E_STEPS:-"run test build"}
 out=$(mktemp -d); trap '/bin/rm -rf "$out"' EXIT
 
+# The local image store may contain both architectures under the same base
+# image tag. Use the builder's platform for every container in the matrix.
+if [ -z "$ARCH" ]; then
+    builder_arch=$("$ENGINE" image inspect --format '{{.Architecture}}' "$BUILDER")
+    PLAT=(--platform "linux/$builder_arch")
+fi
+
 # Fails unless $1 (inside the container) is a static ELF: no program
 # interpreter, no shared-library dependencies.
 static_check='is_static() { test -s "$1" || { echo "$1 is missing"; exit 1; }; if readelf -lW "$1" | grep -q "INTERP" || readelf -dW "$1" | grep -q "(NEEDED)"; then echo "$1 is not static"; readelf -dW "$1" | grep NEEDED || true; exit 1; fi; echo "$1: static"; }'
@@ -78,4 +85,4 @@ for base in docker.io/library/alpine:3.22 docker.io/library/debian:trixie-slim; 
     done
 done
 echo "PASS: e2e-linux"
-ci/e2e-runtime-linux.sh "$out"
+ci/e2e-runtime-linux.sh "$out" "${PLAT[1]}"

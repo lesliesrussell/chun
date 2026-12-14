@@ -809,3 +809,6 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
   public localhost fixture key and explicit trust for deterministic tests.
   Separate TLS tests reject the test certificate with default trust and
   reject a mismatching hostname even with explicit trust.
+- Container checks pass the builder's platform to application builds and
+  runtime containers. This keeps the native run reliable after an emulated
+  run has pulled a different architecture under the same base image tag.
