@@ -261,6 +261,7 @@ pub fn materialize(
                     repo.reference, lock.commit, repo.commit, package.name
                 )));
             }
+            repo.verify_signature().map_err(context)?;
             let (hash, path) = store(cache, &repo).map_err(context)?;
             if hash != package.sha256 {
                 return Err(context(format!(

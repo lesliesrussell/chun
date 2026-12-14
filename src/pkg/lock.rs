@@ -275,7 +275,7 @@ mod tests {
                 url: package.url.clone(),
                 selector: Selector::Branch("main".into()),
                 subdir: Some("libs/lib".into()),
-                verify: Some("fingerprint".into()),
+                verify: Some("c".repeat(40)),
             },
             commit: "a".repeat(40),
         });

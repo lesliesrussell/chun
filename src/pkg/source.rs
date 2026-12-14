@@ -153,6 +153,16 @@ impl GitSource {
         {
             return Err("subdir must be a relative path inside the repository".into());
         }
+        if let Some(fingerprint) = &self.verify {
+            let ssh = fingerprint.strip_prefix("SHA256:").is_some_and(|s| {
+                s.len() == 43
+                    && s.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"+/".contains(&c))
+            });
+            if !ssh && !is_commit(fingerprint) {
+                return Err("verify must be a full OpenPGP or SHA256: SSH fingerprint".into());
+            }
+        }
         Ok(())
     }
 
@@ -226,7 +236,7 @@ mod tests {
     #[test]
     fn manifest_round_trip_and_validation() {
         let doc: toml_edit::DocumentMut =
-            r#"a = { git = "file:///tmp/pkg", branch = "main", subdir = "libs/a", verify = "fingerprint" }"#.parse().unwrap();
+            r#"a = { git = "file:///tmp/pkg", branch = "main", subdir = "libs/a", verify = "1234567890123456789012345678901234567890" }"#.parse().unwrap();
         let Dependency::Git(source) = Dependency::parse(&doc["a"]).unwrap() else {
             panic!()
         };

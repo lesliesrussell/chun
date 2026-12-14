@@ -80,7 +80,7 @@ fn tag_add_run_build_and_offline_reinstall() {
     let s = Sandbox::new("git-tag");
     let (url, commit) = fixture(&s, "example-lib", "", "");
     init(&s, "demo");
-    ok(&s.chun("demo", &["add", &format!("git:{url}@v1")]));
+    ok(&s.chun("demo", &["add", "--yes", &format!("git:{url}@v1")]));
     assert!(lock(&s, "demo").contains(&commit));
     s.write(
         "demo/src/main.ss",
@@ -117,7 +117,7 @@ fn moved_tag_and_rewritten_branch_fail_on_cold_install_but_rev_stays_pinned() {
             project,
             &format!("example-lib = {{ git = \"{url}\", {selector} }}"),
         );
-        ok(&s.chun(project, &["install"]));
+        ok(&s.chun(project, &["install", "--yes"]));
         assert!(lock(&s, project).contains(&first));
     }
     git(&s, "example-lib", &["checkout", "--orphan", "rewritten"]);
@@ -138,18 +138,18 @@ fn moved_tag_and_rewritten_branch_fail_on_cold_install_but_rev_stays_pinned() {
         ],
     );
     for project in ["tagged", "branched"] {
-        ok(&s.chun(project, &["install"]));
+        ok(&s.chun(project, &["install", "--yes"]));
         assert!(lock(&s, project).contains(&first));
     }
     fs::remove_dir_all(s.path(".cache/chun/git")).unwrap();
     for project in ["tagged", "branched"] {
         missing(
-            &s.chun(project, &["install"]),
+            &s.chun(project, &["install", "--yes"]),
             &["moved", &first, &second, &url],
         );
         assert!(lock(&s, project).contains(&first));
     }
-    ok(&s.chun("revision", &["install"]));
+    ok(&s.chun("revision", &["install", "--yes"]));
     assert!(lock(&s, "revision").contains(&first));
 }
 
@@ -172,7 +172,7 @@ fn subdir_mixed_git_graph_conflicts_and_targeted_updates() {
         ),
     );
     missing(
-        &s.chun("demo", &["install"]),
+        &s.chun("demo", &["install", "--yes"]),
         &["conflicting Git sources", "leaf", "parent", "chun.toml"],
     );
     manifest(
@@ -180,7 +180,7 @@ fn subdir_mixed_git_graph_conflicts_and_targeted_updates() {
         "demo",
         &format!("parent = {{ git = \"{parent}\", branch = \"main\" }}"),
     );
-    ok(&s.chun("demo", &["install"]));
+    ok(&s.chun("demo", &["install", "--yes"]));
     let before = lock(&s, "demo");
     assert!(before.contains(&leaf_commit) && before.contains(&old_parent));
     library(&s, "parent", "parent", "two");
@@ -189,12 +189,12 @@ fn subdir_mixed_git_graph_conflicts_and_targeted_updates() {
     library(&s, "leaf/libs/leaf", "leaf", "two");
     let new_leaf = commit(&s, "leaf", "new leaf");
     git(&s, "leaf", &["push", &leaf, "main"]);
-    ok(&s.chun("demo", &["update", "parent"]));
+    ok(&s.chun("demo", &["update", "--yes", "parent"]));
     let after = lock(&s, "demo");
     let prefix = |text: String| text.split("name = \"parent\"").next().unwrap().to_owned();
     assert_eq!(prefix(before), prefix(after.clone()));
     assert!(after.contains(&new_parent) && !after.contains(&new_leaf));
-    ok(&s.chun("demo", &["update", "--all"]));
+    ok(&s.chun("demo", &["update", "--yes", "--all"]));
     assert!(lock(&s, "demo").contains(&new_leaf));
     ok(&s.chun("demo", &["remove", "parent"]));
     assert!(!s.path("demo/chun.lock").exists());
@@ -205,7 +205,7 @@ fn tampered_cache_and_escaping_symlink_are_refused() {
     let s = Sandbox::new("git-safety");
     let (url, _) = fixture(&s, "example-lib", "", "");
     init(&s, "demo");
-    ok(&s.chun("demo", &["add", &format!("git:{url}@v1")]));
+    ok(&s.chun("demo", &["add", "--yes", &format!("git:{url}@v1")]));
     let trees = s.path(".cache/chun/git/trees");
     let tree = fs::read_dir(&trees)
         .unwrap()
@@ -215,7 +215,7 @@ fn tampered_cache_and_escaping_symlink_are_refused() {
         .path();
     fs::write(tree.join("src/example-lib.sls"), "tampered").unwrap();
     missing(
-        &s.chun("demo", &["install"]),
+        &s.chun("demo", &["install", "--yes"]),
         &["example-lib", "failed verification"],
     );
     std::os::unix::fs::symlink("../../outside", s.path("example-lib/src/escape")).unwrap();
@@ -223,8 +223,102 @@ fn tampered_cache_and_escaping_symlink_are_refused() {
     git(&s, "example-lib", &["push", &url, "main"]);
     init(&s, "unsafe-demo");
     missing(
-        &s.chun("unsafe-demo", &["add", &format!("git:{url}")]),
+        &s.chun("unsafe-demo", &["add", "--yes", &format!("git:{url}")]),
         &["escape", "package root"],
     );
     assert!(!s.path("unsafe-demo/chun.lock").exists());
+}
+
+#[test]
+fn first_add_requires_trust_and_saves_the_exact_url() {
+    let s = Sandbox::new("git-trust");
+    let (url, commit) = fixture(&s, "example-lib", "", "");
+    init(&s, "demo");
+    let spec = format!("git:{url}@v1");
+    let before = fs::read_to_string(s.path("demo/chun.toml")).unwrap();
+    missing(
+        &s.chun("demo", &["add", &spec]),
+        &[&url, &commit, "tree sha256", "confirmation required"],
+    );
+    assert_eq!(
+        fs::read_to_string(s.path("demo/chun.toml")).unwrap(),
+        before
+    );
+    assert!(!s.path("demo/chun.lock").exists());
+    ok(&s.chun("demo", &["add", "--yes", &spec]));
+    let after = fs::read_to_string(s.path("demo/chun.toml")).unwrap();
+    assert!(after.contains(&format!("[trust]\ngit = [\"{url}\"]")));
+    let repeat = s.chun("demo", &["add", &spec]);
+    ok(&repeat);
+    assert!(!stderr(&repeat).contains("Git source "));
+}
+
+#[test]
+fn verifies_ssh_signature_by_fingerprint() {
+    let s = Sandbox::new("git-sign");
+    let (url, _) = fixture(&s, "example-lib", "", "");
+    let key = s.path("signing-key");
+    let public = s.path("signing-key.pub");
+    ok(&s.cmd(
+        "ssh-keygen",
+        ".",
+        &["-q", "-t", "ed25519", "-N", "", "-f", key.to_str().unwrap()],
+    ));
+    let info = ok(&s.cmd("ssh-keygen", ".", &["-lf", public.to_str().unwrap()]));
+    let fingerprint = info.split_whitespace().nth(1).unwrap();
+    let pubkey = fs::read_to_string(public).unwrap();
+    s.write("allowed-signers", &format!("test@example.org {pubkey}"));
+    s.write(
+        ".gitconfig",
+        &format!(
+            "[gpg \"ssh\"]\nallowedSignersFile = {}\n",
+            s.path("allowed-signers").display()
+        ),
+    );
+    git(
+        &s,
+        "example-lib",
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+            &format!("user.signingkey={}", key.display()),
+            "tag",
+            "-s",
+            "signed",
+            "-m",
+            "signed release",
+        ],
+    );
+    git(&s, "example-lib", &["push", &url, "refs/tags/signed"]);
+    init(&s, "demo");
+    let requirement = |tag: &str, fingerprint: &str| {
+        format!("example-lib = {{ git = \"{url}\", tag = \"{tag}\", verify = \"{fingerprint}\" }}")
+    };
+    manifest(&s, "demo", &requirement("v1", fingerprint));
+    missing(
+        &s.chun("demo", &["install", "--yes"]),
+        &["requires a valid Git signature"],
+    );
+    manifest(
+        &s,
+        "demo",
+        &requirement(
+            "signed",
+            "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        ),
+    );
+    missing(
+        &s.chun("demo", &["install", "--yes"]),
+        &["requires a valid Git signature"],
+    );
+    manifest(&s, "demo", &requirement("signed", fingerprint));
+    ok(&s.chun("demo", &["install", "--yes"]));
+    assert!(lock(&s, "demo").contains(fingerprint));
+    fs::remove_dir_all(s.path(".cache/chun/git")).unwrap();
+    ok(&s.chun("demo", &["install"]));
 }

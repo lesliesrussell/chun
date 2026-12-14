@@ -13,7 +13,8 @@ use crate::pkg::mixed::{Graph, Roots, source_matches};
 use crate::pkg::semver::{Range, Version};
 use crate::pkg::source::{Dependency, GitSource};
 use crate::project::{MANIFEST, Project, cache_dir};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, IsTerminal, Write};
 use toml_edit::DocumentMut;
 
 fn project() -> Project {
@@ -29,6 +30,7 @@ fn project() -> Project {
 }
 
 pub fn add(args: &[String]) -> i32 {
+    let (yes, args) = yes_flag(args);
     if args.is_empty() || args.iter().any(|a| a.starts_with('-')) {
         fail(
             "usage: chun add <package>[@range] | git:<url>[@ref] | gh:<owner>/<repo>[@ref]",
@@ -43,7 +45,7 @@ pub fn add(args: &[String]) -> i32 {
     let mut graph = Graph::new(&cache, previous.as_ref(), None);
     let mut index = None;
     let mut requested = BTreeMap::new();
-    for arg in args {
+    for arg in &args {
         let (name, requirement) = match checked(GitSource::cli(arg)) {
             Some(source) => {
                 let (name, source) = checked(graph.discover(&source));
@@ -75,8 +77,9 @@ pub fn add(args: &[String]) -> i32 {
         roots.insert(name, requirement);
     }
     let (lock, _) = checked(graph.solve(&roots, &p.registry, index));
-    finish(&p, &lock, false);
     let mut doc = manifest(&p);
+    approve_git(&mut doc, &lock, yes);
+    finish(&p, &lock, false);
     if doc.get("dependencies").is_none() {
         doc["dependencies"] = toml_edit::table();
     }
@@ -128,14 +131,15 @@ fn latest(reg: &dyn Registry, name: &str) -> Version {
 }
 
 pub fn install_cmd(args: &[String]) -> i32 {
-    let offline = match args {
+    let (yes, args) = yes_flag(args);
+    let offline = match args.as_slice() {
         [] => false,
         [flag] if flag == "--offline" => true,
-        _ => fail("usage: chun install [--offline]", None),
+        _ => fail("usage: chun install [--offline] [--yes]", None),
     };
     let p = project();
     let _guard = crate::project::lock(&p.state_dir());
-    sync(&p, &p.deps, offline, false);
+    sync(&p, &p.deps, offline, false, yes, true);
     0
 }
 
@@ -148,11 +152,11 @@ pub fn prepare(p: &Project, offline: bool) {
             .as_ref()
             .is_some_and(|l| l.packages.iter().any(|p| p.git.is_some()))
     {
-        sync(p, &p.deps, offline, true);
+        sync(p, &p.deps, offline, true, false, false);
     }
 }
 
-fn sync(p: &Project, roots: &Roots, offline: bool, quiet: bool) {
+fn sync(p: &Project, roots: &Roots, offline: bool, quiet: bool, yes: bool, prune: bool) {
     if roots.is_empty() {
         remove_lockfile(p);
         install::remove_all(&p.state_dir());
@@ -170,7 +174,7 @@ fn sync(p: &Project, roots: &Roots, offline: bool, quiet: bool) {
             &pruned.packages,
             offline,
         ));
-        if &pruned != lock {
+        if prune && &pruned != lock {
             write(&p.root.join(LOCKFILE), &pruned.render());
             if !quiet {
                 let removed = lock.packages.len() - pruned.packages.len();
@@ -197,7 +201,12 @@ fn sync(p: &Project, roots: &Roots, offline: bool, quiet: bool) {
         let cache = cache_dir();
         let (lock, _) =
             checked(Graph::new(&cache, previous.as_ref(), None).solve(roots, &p.registry, None));
+        let mut doc = manifest(p);
+        let approved = approve_git(&mut doc, &lock, yes);
         finish(p, &lock, quiet);
+        if approved {
+            write(&p.root.join(MANIFEST), &doc.to_string());
+        }
     }
 }
 
@@ -227,7 +236,7 @@ pub fn remove(args: &[String]) -> i32 {
             );
         }
     }
-    sync(&p, &roots, false, true);
+    sync(&p, &roots, false, true, false, true);
     let mut doc = manifest(&p);
     if let Some(t) = doc
         .get_mut("dependencies")
@@ -243,7 +252,8 @@ pub fn remove(args: &[String]) -> i32 {
 }
 
 pub fn update(args: &[String]) -> i32 {
-    let args = match args {
+    let (yes, args) = yes_flag(args);
+    let args = match args.as_slice() {
         [flag] if flag == "--all" => &[][..],
         args if args.iter().all(|a| !a.starts_with('-')) => args,
         _ => fail("usage: chun update [--all | package ...]", None),
@@ -274,7 +284,12 @@ pub fn update(args: &[String]) -> i32 {
         &p.registry,
         None,
     ));
+    let mut doc = manifest(&p);
+    let approved = approve_git(&mut doc, &lock, yes);
     finish(&p, &lock, false);
+    if approved {
+        write(&p.root.join(MANIFEST), &doc.to_string());
+    }
     let mut changed = false;
     for package in &lock.packages {
         let name = &package.name;
@@ -329,6 +344,85 @@ pub fn update(args: &[String]) -> i32 {
         }
     }
     0
+}
+
+fn yes_flag(args: &[String]) -> (bool, Vec<String>) {
+    (
+        args.iter().any(|arg| arg == "--yes"),
+        args.iter().filter(|arg| *arg != "--yes").cloned().collect(),
+    )
+}
+
+fn approve_git(doc: &mut DocumentMut, lock: &Lock, yes: bool) -> bool {
+    if lock.packages.iter().all(|p| p.git.is_none()) {
+        return false;
+    }
+    let existing = doc
+        .get("trust")
+        .map(|t| {
+            let t = t
+                .as_table_like()
+                .unwrap_or_else(|| fail("[trust] must be a table", None));
+            t.get("git")
+                .map(|item| {
+                    let urls = item
+                        .as_array()
+                        .unwrap_or_else(|| fail("[trust] git must be an array of URLs", None));
+                    urls.iter()
+                        .map(|v| {
+                            v.as_str()
+                                .unwrap_or_else(|| {
+                                    fail("[trust] git must contain URL strings", None)
+                                })
+                                .to_owned()
+                        })
+                        .collect::<BTreeSet<_>>()
+                })
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let mut trusted = existing.clone();
+    for package in &lock.packages {
+        let Some(git) = &package.git else {
+            continue;
+        };
+        if !trusted.insert(package.url.clone()) {
+            continue;
+        }
+        eprintln!(
+            "Git source {}\n  commit {}\n  tree sha256 {}",
+            package.url, git.commit, package.sha256
+        );
+        if yes {
+            continue;
+        }
+        if !io::stdin().is_terminal() {
+            fail(
+                "Git source confirmation required",
+                Some("re-run with --yes to trust this repository"),
+            );
+        }
+        eprint!("Trust this Git repository? [y/N] ");
+        let _ = io::stderr().flush();
+        let mut answer = String::new();
+        if io::stdin().read_line(&mut answer).is_err()
+            || !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+        {
+            fail("Git source was declined", None);
+        }
+    }
+    if trusted == existing {
+        return false;
+    }
+    if doc.get("trust").is_none() {
+        doc["trust"] = toml_edit::table();
+    }
+    let urls: toml_edit::Array = trusted.into_iter().collect();
+    doc["trust"]
+        .as_table_like_mut()
+        .unwrap()
+        .insert("git", toml_edit::value(urls));
+    true
 }
 
 fn finish(p: &Project, lock: &Lock, quiet: bool) {

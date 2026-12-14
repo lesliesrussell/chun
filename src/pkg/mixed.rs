@@ -67,6 +67,7 @@ impl<'a> Graph<'a> {
             return Ok((prior.clone(), manifest));
         } else {
             let repo = Repository::fetch(&self.cache.join("git"), source)?;
+            repo.verify_signature()?;
             let (hash, path) = git_cache::store(self.cache, &repo)?;
             (repo.source.clone(), repo.commit.clone(), hash, path)
         };

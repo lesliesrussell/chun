@@ -125,9 +125,55 @@ impl Repository {
         })
     }
 
+    pub fn verify_signature(&self) -> Result<(), String> {
+        let Some(expected) = &self.source.verify else {
+            return Ok(());
+        };
+        let repo = self.path();
+        let mut objects = vec![("verify-commit", self.commit.as_str())];
+        if matches!(self.source.selector, Selector::Tag(_)) {
+            objects.insert(0, ("verify-tag", self.reference.as_str()));
+        }
+        let mut errors = Vec::new();
+        for (verify, obj) in objects {
+            let output = git_output(
+                &repo,
+                &["-c", "gpg.minTrustLevel=undefined", verify, "--raw", obj],
+            )?;
+            let diagnostics = String::from_utf8_lossy(&output.stderr);
+            if output.status.success() && signature_matches(&diagnostics, expected) {
+                return Ok(());
+            }
+            errors.push(diagnostics.trim().to_owned());
+        }
+        Err(format!(
+            "{}: {} requires a valid Git signature by {expected}\n{}",
+            self.source.url,
+            self.reference,
+            errors.join("\n")
+        ))
+    }
+
     pub fn path(&self) -> PathBuf {
         self.stage.path().join("repo")
     }
+}
+
+fn signature_matches(diagnostics: &str, expected: &str) -> bool {
+    diagnostics.lines().any(|line| {
+        if expected.starts_with("SHA256:") {
+            return line.starts_with("Good \"git\" signature ")
+                && line.split_ascii_whitespace().last() == Some(expected);
+        }
+        let Some(status) = line.strip_prefix("[GNUPG:] VALIDSIG ") else {
+            return false;
+        };
+        let fields: Vec<_> = status.split_ascii_whitespace().collect();
+        [fields.first(), fields.get(9)]
+            .into_iter()
+            .flatten()
+            .any(|fingerprint| fingerprint.eq_ignore_ascii_case(expected))
+    })
 }
 
 fn has_ref(path: &Path, reference: &str) -> bool {
