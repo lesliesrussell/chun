@@ -17,6 +17,17 @@ release notes, so every release needs one here before it is tagged.
 - Added outbound HTTP with `fetch`, redirects, and request deadlines.
 - Added verified HTTPS client connections and HTTPS serving through `(chun tls)`.
 - Added an example API and static container tests for the standard modules.
+- Added direct Git dependencies with `git:` URLs and `gh:` shorthand,
+  including tags, branches, commit revisions, and package subdirectories.
+- Git packages can depend on Git and Akku packages. Git locks record exact
+  commits and tree checksums. Akku-only lockfiles retain format version 1.
+- Added repository trust prompts, noninteractive approval with `--yes`, and
+  optional OpenPGP or SSH signature verification by fingerprint.
+- Added `install --offline` and `run --offline` for locked projects with
+  cached packages, plus `tree`, `outdated`, and `cache list` / `cache clean`.
+- Fixed named updates to preserve the complete lock entries for unmentioned
+  packages, including Akku archive URLs, checksums, and dependency edges.
+- Added a local chez-json-strict Git fixture to the Linux container checks.
 
 ## [0.1.0] - 2026-12-13
 

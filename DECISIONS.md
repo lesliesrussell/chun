@@ -230,15 +230,17 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
 
 ## D10. Packages: `chun add` / `chun install` [decided, open questions noted]
 
+D10 records the original Akku design and its revisions. D25 covers Git and
+supersedes D10's original named-update policy.
+
 - **Interface**: `pkg::Registry` (kind, source, snapshot, releases, suggest).
   `AkkuIndex` is the only implementation. Resolution, lockfile and install code
   depend only on the trait and on `Release` (name, version, url, sha256,
   deps), so a custom registry slots in without touching them.
 - **Index parsing**: the Akku index is Scheme data, so Chez's own reader parses
   it (`chun __driver akku-index`), not a hand-written Rust parser. Every one of
-  the 856 releases in the live index has a URL+sha256 lock (363 `.tar.xz` from
-  archive.akkuscm.org, 493 `.tgz` from snow-fort.org), so `git` is never
-  needed. Releases with unparseable versions or ranges are skipped, never
+  the 856 releases in the index snapshot examined for D10 has a URL+sha256 lock (363 `.tar.xz` from
+  archive.akkuscm.org, 493 `.tgz` from snow-fort.org), so these Akku releases install without Git. Releases with unparseable versions or ranges are skipped, never
   guessed at.
 - **Versions**: npm-style semver ranges (`^ ~ >= > <= < = || *`), including
   npm's prerelease rule. **[assumption — verified only against the index's
@@ -251,15 +253,15 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
   chun.toml, as Akku does. `[dependencies]` is kept sorted.
 - **Resolution** is deterministic: package names are visited in sorted order,
   the highest satisfying version wins, and a version pinned in chun.lock is kept
-  while it still satisfies the constraints. No backtracking: an unsatisfiable
-  set is reported with every constraint and who required it.
+  while it still satisfies the constraints. The resolver below backtracks
+  when a candidate conflicts and reports the first conflict if no solution exists.
 - **Determinism claim, precisely**: the same chun.toml with the same chun.lock
   always installs the same tree (byte-for-byte, tested). The same chun.toml
   without a lock gives the same chun.lock *for the same index snapshot*
   (tested). The snapshot's sha256 is recorded in chun.lock. `chun add`
   refreshes the index; `chun install` uses only chun.lock when it covers the
-  manifest, and never touches the network for metadata (tested with the index
-  unreachable).
+  manifest, and an Akku-only locked install skips the index (tested with the
+  index unreachable). D25 describes Git ref checks on a cache miss.
 - **Effects are ordered** resolve → download/verify/install → write chun.lock →
   write chun.toml, so a failed add leaves both files untouched (tested for a
   conflict, a checksum mismatch, a package with no libraries and an unknown name).
@@ -288,21 +290,19 @@ src/<name>/*.sls   libraries: (a b c) ↔ <libdir>/a/b/c.sls (Chez's rule)
 - `chun remove pkg...` (owner decision, 2026-12-12):
   - Drops the dependency from chun.toml, chun.lock and the tree, along with
     anything only it needed.
-  - Works offline whenever chun.lock covers the rest.
+  - Works offline when chun.lock covers the remaining dependencies and their content is cached.
   - Naming a package that is not a dependency is an error.
   - Deleting a line from chun.toml and running `chun install` gives the same
     result.
 - `chun update [pkg...]`:
   - Fetches the index and moves the named packages (all, if none are named)
     to the newest versions their chun.toml ranges allow.
-  - With names, every other locked package is held at exactly its version
-    (unless chun.toml no longer allows it). The result therefore never depends
-    on package names (review chun-01y). When a held package is what keeps a
-    named one back, chun says so: `note: z 2.0.0 is allowed by chun.toml but
+  - D25 holds the entire lock entry of each unmentioned package. When a held
+    package keeps a named one back, chun says so: `note: z 2.0.0 is allowed by chun.toml but
     needs other locked packages to change`.
   - Prints each change (`updated a 1.0.0 -> 1.1.0`).
-  - chun.toml is never changed. To move past a range, use `chun add
-    pkg@range`. (This is Bun's `update` without `--latest`.)
+  - Updates leave version requirements in chun.toml as written. To move past
+    a range, use `chun add pkg@range`. Git updates can record new trusted URLs.
 - **Resolver** (chun-kgg, reworked in chun-01y): a depth-first search.
   - Packages are decided in name order. Candidates go pinned version first,
     then newest first. Deterministic for the same index, manifest and lock.
@@ -847,7 +847,7 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
 - A named update holds every unmentioned lock entry in full, including Akku
   archive URL, checksum and dependency edges. If a held entry must change,
   report the conflict. An explicit --all releases all holds. Keep the
-  existing bare Akku update invocation for compatibility.
+  existing bare update invocation as an alias for updating all packages.
 - Trust exact repository URLs in the root chun.toml. On first use show the
   URL, commit and tree hash and require confirmation or --yes. A fingerprint
   requires a valid signature on the selected tag or commit from that key.

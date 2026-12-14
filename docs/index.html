@@ -44,11 +44,11 @@
         <button role="tab" aria-selected="false" aria-controls="tab-src" id="t-src">From source</button>
       </div>
       <div class="tabpanel" role="tabpanel" id="tab-src" aria-labelledby="t-src" hidden>
-        <pre class="cmd"><code>brew install chezscheme rust just
+        <pre class="cmd"><code>brew install chezscheme sqlite libuv openssl@3 rust just
 git clone https://github.com/lesliesrussell/chun
 cd chun &amp;&amp; just build</code></pre>
-        <button class="copy" data-copy="brew install chezscheme rust just&#10;git clone https://github.com/lesliesrussell/chun&#10;cd chun &amp;&amp; just build">Copy</button>
-        <p class="note">Needs Chez Scheme 10.4.1 and Rust. On Linux, build inside <code>ci/musl-builder.Containerfile</code>.</p>
+        <button class="copy" data-copy="brew install chezscheme sqlite libuv openssl@3 rust just&#10;git clone https://github.com/lesliesrussell/chun&#10;cd chun &amp;&amp; just build">Copy</button>
+        <p class="note">On macOS, the source build needs Chez Scheme 10.4.1. On Linux, use the builder image defined in <code>ci/musl-builder.Containerfile</code>. Build from source to try Git dependencies.</p>
       </div>
       <div class="tabpanel" role="tabpanel" id="tab-brew" aria-labelledby="t-brew">
         <pre class="cmd"><code>brew install lesliesrussell/chun/chun</code></pre>
@@ -77,14 +77,14 @@ PASS  test/greet.test.ss (2 tests, 37ms)
 
 2 passed, 0 failed; 1 file, 0 not passing (0.08s)
 <span class="ps">$</span> chun build
-Built build/hello (4.2 MB)
+Built build/hello
   ship build/hello.NOTICE with it (license notices)
 <span class="ps">$</span> ./build/hello Chez
 Hello, Chez!</code></pre>
   </div>
   <div class="session-copy">
     <h2>Zero to executable in five commands.</h2>
-    <p>That is a real transcript. No Chez install, no makefile, no library paths to set. The program at the end is one file you can copy to another machine.</p>
+    <p>A C compiler links the executable. You can copy the resulting program to another machine with a compatible OS and architecture.</p>
   </div>
 </section>
 
@@ -94,7 +94,7 @@ Hello, Chez!</code></pre>
   <article class="cmdrow" id="run">
     <h3>run</h3>
     <div>
-      <p>Run a program or any <code>.ss</code> file. Imported libraries compile once and stay cached, so later runs go straight to your code. Add <code>--watch</code> and it reruns every time you save.</p>
+      <p>Run a program or any <code>.ss</code> file. chun caches compiled libraries and rebuilds them when their sources change. Add <code>--watch</code> and it reruns every time you save.</p>
       <ul class="chips"><li>chun run</li><li>chun run script.ss arg</li><li>chun run --watch</li></ul>
     </div>
   </article>
@@ -110,8 +110,8 @@ Hello, Chez!</code></pre>
   <article class="cmdrow" id="add">
     <h3>add</h3>
     <div>
-      <p>Pulls packages from the Akku index into your project with a lockfile you commit. <code>remove</code> and <code>update</code> do what they say. Installs work offline once the lockfile is in place.</p>
-      <ul class="chips"><li>chun add chez-srfi</li><li>chun update</li><li>chun remove old-lib</li></ul>
+      <p>Adds packages from the signed Akku index or, in the development build, directly from Git. Commit <code>chun.lock</code> so your project can reinstall the same packages.</p>
+      <ul class="chips"><li>chun add chez-srfi</li><li>chun add gh:OWNER/REPO@TAG</li><li>chun update --all</li></ul>
     </div>
   </article>
 
@@ -135,45 +135,37 @@ Hello, Chez!</code></pre>
 <section class="anywhere">
   <div class="anywhere-copy">
     <h2 class="big">Runs in an empty box.</h2>
-    <p>On Linux, <code>chun build</code> links everything statically: Chez, the C library, your code. The output runs in a container with nothing in it at all, not even a shell. These lines are the real output of chun's end-to-end check, which runs on every push for x86_64 and arm64.</p>
+    <p>On Linux, <code>chun build</code> links everything statically: Chez, the C library, your code. The output runs in a container with nothing in it at all, not even a shell. The Linux end-to-end checks cover x86_64 and arm64 and run the built programs in scratch, Alpine, and Debian.</p>
   </div>
   <div class="term term-light">
     <pre><code>build/demo: static
 <span class="ps">==&gt;</span> run the executables where there is nothing else
-scratch: demo -&gt; Hello, Linux!
-alpine:3.22: demo -&gt; Hello, Linux!
-debian:trixie-slim: demo -&gt; Hello, Linux!
-chun 0.1.0 (Chez Scheme 10.4.1 ta6le)
+scratch: demo-chun-e2e-cc -&gt; Hello, Linux!
+docker.io/library/alpine:3.22: demo-chun-e2e-cc -&gt; Hello, Linux!
+docker.io/library/debian:trixie-slim: demo-chun-e2e-cc -&gt; Hello, Linux!
 PASS: e2e-linux</code></pre>
   </div>
-  <dl class="facts">
-    <div><dt>4.2 MB</dt><dd>hello world on macOS</dd></div>
-    <div><dt>2.9 MB</dt><dd>the same with <code>--petite</code></dd></div>
-    <div><dt>0</dt><dd>runtime dependencies on Linux</dd></div>
-  </dl>
 </section>
 
 <section class="split" id="packages">
   <div class="split-copy">
-    <h2 class="big">Packages you can trust.</h2>
-    <p>chun reads the <a href="https://akkuscm.org">Akku</a> index and refuses it unless its OpenPGP signature checks out. Every download is matched against the hash in that signed index. Resolution is deterministic, so the same lockfile gives the same tree on every machine.</p>
-    <p>R7RS <code>define-library</code> code works too, in packages and in your own <code>src/</code>. chun converts it for Chez as it goes.</p>
+    <h2 class="big">Packages from Akku and Git</h2>
+    <p>chun verifies the OpenPGP signature on the <a href="https://akkuscm.org">Akku</a> index and checks every Akku archive against the checksum in that index.</p>
+    <p>Build chun from source to add Git dependencies. Use system Git with <code>git:URL@REF</code> or GitHub shorthand <code>gh:OWNER/REPO@REF</code>. You can pin a tag, branch, or commit and select a package subdirectory in <code>chun.toml</code>.</p>
+    <p>When resolving a new URL, chun shows the commit and tree SHA-256 before asking for approval. <code>--yes</code> records trust in noninteractive sessions. An optional fingerprint requires a valid signature on the tag or commit.</p>
+    <p>Commit <code>chun.lock</code>. It pins the Git commit and tree checksum. With a matching lockfile and a warm cache, <code>chun run --offline</code> works in a fresh checkout. <code>chun tree</code> shows sources, <code>chun outdated</code> checks remote refs, and <code>chun update NAME</code> preserves other lock entries. Use <code>chun cache list</code> to see what is cached.</p>
+    <p><a href="https://github.com/lesliesrussell/chun#packages-from-git">Read the Git dependency guide and try a local install</a>.</p>
   </div>
   <figure class="file">
     <figcaption>chun.toml</figcaption>
     <pre><code><span class="k">[package]</span>
 name = <span class="s">"hello"</span>
 version = <span class="s">"0.1.0"</span>
-entry = <span class="s">"src/main.ss"</span>
-libs = [<span class="s">"src"</span>]
 
 <span class="k">[dependencies]</span>
-chez-srfi = <span class="s">"*"</span>
 akku-r7rs = <span class="s">"*"</span>
-
-<span class="k">[registry]</span>  <span class="c"># optional: your own mirror</span>
-index = <span class="s">"https://mirror.example/Akku-index.scm"</span>
-key = <span class="s">"keys/mirror.gpg"</span></code></pre>
+<span class="c"># Replace OWNER, REPO, and TAG with your repository and tag.</span>
+your-lib = { git = <span class="s">"https://github.com/OWNER/REPO"</span>, tag = <span class="s">"TAG"</span> }</code></pre>
   </figure>
 </section>
 
@@ -203,7 +195,7 @@ key = <span class="s">"keys/mirror.gpg"</span></code></pre>
     <thead><tr><th scope="col">You want to</th><th scope="col">Chez on its own</th><th scope="col">With chun</th></tr></thead>
     <tbody>
       <tr><th scope="row">Run a program with libraries</th><td><code>scheme --libdirs src --program main.ss</code></td><td><code>chun run</code></td></tr>
-      <tr><th scope="row">Use packages</th><td>Install Akku separately</td><td>Built in: signed index, lockfile</td></tr>
+      <tr><th scope="row">Use packages</th><td>Install Akku separately</td><td>Signed Akku index and lockfile, plus Git sources in the development build</td></tr>
       <tr><th scope="row">Test your code</th><td>Bring your own framework</td><td>Parallel runner, time limits, watch</td></tr>
       <tr><th scope="row">Use R7RS libraries</th><td>Not supported</td><td>Converted automatically</td></tr>
       <tr><th scope="row">Ship an executable</th><td>Embed boot files and link the kernel in C yourself</td><td><code>chun build</code></td></tr>

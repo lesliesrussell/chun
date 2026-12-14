@@ -186,12 +186,6 @@ h1, h2, h3 { margin: 0; }
 .anywhere-copy p { margin: 0; max-width: 32em; }
 .anywhere p code { background: rgba(255,255,255,.55); }
 .anywhere .term { box-shadow: 8px 8px 0 var(--ink); }
-.facts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); margin: 8px 0 0; border-top: var(--line); }
-.facts div { padding: 22px 0 0; }
-.facts div + div { padding-left: clamp(16px, 3vw, 40px); border-left: var(--line); }
-.facts dt { font: 800 clamp(56px, 7vw, 104px)/0.85 var(--display); letter-spacing: -0.02em; }
-.facts dd { margin: 8px 0 0; font-weight: 500; }
-.facts dd code { background: rgba(255,255,255,.55); }
 
 /* Packages and tests */
 .split {
@@ -262,8 +256,6 @@ td:last-child { color: var(--ball); font-weight: 700; }
 }
 @media (max-width: 560px) {
   body { font-size: 17px; }
-  .facts { grid-template-columns: 1fr; }
-  .facts div + div { padding-left: 0; border-left: 0; border-top: var(--line); margin-top: 20px; }
   .foot-cols { grid-template-columns: 1fr 1fr; }
   .tabs button { font-size: 13.5px; padding: 12px 4px; }
   .sexp { font-size: 24vw; }
