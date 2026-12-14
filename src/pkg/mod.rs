@@ -3,6 +3,7 @@
 
 pub mod akku;
 pub mod fetch;
+pub mod git;
 pub mod install;
 pub mod lock;
 pub mod resolve;
