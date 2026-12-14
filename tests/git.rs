@@ -80,6 +80,15 @@ fn tag_add_run_build_and_offline_reinstall() {
     let s = Sandbox::new("git-tag");
     let (url, commit) = fixture(&s, "example-lib", "", "");
     init(&s, "demo");
+    missing(
+        &s.cmd_env(
+            common::chun(),
+            "demo",
+            &["add", "--yes", &format!("git:{url}@v1")],
+            &[("PATH", "/nonexistent")],
+        ),
+        &["system Git is required"],
+    );
     ok(&s.chun("demo", &["add", "--yes", &format!("git:{url}@v1")]));
     assert!(lock(&s, "demo").contains(&commit));
     s.write(
@@ -94,7 +103,15 @@ fn tag_add_run_build_and_offline_reinstall() {
     );
     fs::remove_dir_all(s.path("demo/.chun")).unwrap();
     fs::rename(s.path("example-lib.git"), s.path("remote-away")).unwrap();
-    assert_eq!(ok(&s.chun("demo", &["run", "--offline"])), "one");
+    assert_eq!(
+        ok(&s.cmd_env(
+            common::chun(),
+            "demo",
+            &["run", "--offline"],
+            &[("PATH", "/nonexistent")]
+        )),
+        "one"
+    );
     assert!(ok(&s.chun("demo", &["tree"])).contains(&format!("git {url} @ {}", &commit[..12])));
     assert!(ok(&s.chun("demo", &["cache", "list"])).contains("git "));
     ok(&s.chun("demo", &["cache", "clean"]));
@@ -331,4 +348,128 @@ fn verifies_ssh_signature_by_fingerprint() {
     assert!(lock(&s, "demo").contains(fingerprint));
     fs::remove_dir_all(s.path(".cache/chun/git")).unwrap();
     ok(&s.chun("demo", &["install"]));
+}
+
+#[test]
+fn chez_json_strict_from_local_git_runs_and_builds() {
+    let s = Sandbox::new("git-json-strict");
+    fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let output = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &output);
+            } else {
+                fs::copy(entry.path(), output).unwrap();
+            }
+        }
+    }
+    copy_tree(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chez-json-strict"),
+        &s.path("source"),
+    );
+    git(&s, "source", &["init", "-b", "main"]);
+    commit(&s, "source", "chez-json-strict fixture");
+    git(&s, "source", &["tag", "v0.1.0"]);
+    git(&s, ".", &["clone", "--bare", "source", "source.git"]);
+    init(&s, "demo");
+    let spec = format!("git:file://{}@v0.1.0", s.path("source.git").display());
+    ok(&s.chun("demo", &["add", "--yes", &spec]));
+    s.write(
+        "demo/src/main.ss",
+        r#"
+(import (chezscheme) (json-strict))
+(display (json->string (json-read-string "[1,true,null]")))
+"#,
+    );
+    s.write(
+        "demo/test/json.test.ss",
+        r#"
+(import (chezscheme) (chun test) (json-strict))
+(test "reads and writes JSON from the locked Git dependency"
+  (assert-equal "[1,true,null]" (json->string (json-read-string "[1,true,null]"))))
+"#,
+    );
+    assert_eq!(ok(&s.chun("demo", &["run", "--offline"])), "[1,true,null]");
+    ok(&s.chun("demo", &["test", "json.test.ss"]));
+    ok(&s.chun("demo", &["build"]));
+    assert_eq!(
+        ok(&s.cmd(s.path("demo/build/demo").to_str().unwrap(), "demo", &[])),
+        "[1,true,null]"
+    );
+}
+
+#[test]
+fn git_r7rs_and_manifestless_packages_use_library_install_pipeline() {
+    let s = Sandbox::new("git-r7rs");
+    s.write(
+        "source/src/sample.sld",
+        r#"
+(define-library (sample)
+  (export value)
+  (import (rnrs))
+  (begin (define value "converted")))
+"#,
+    );
+    git(&s, "source", &["init", "-b", "main"]);
+    commit(&s, "source", "manifestless R7RS");
+    git(&s, ".", &["clone", "--bare", "source", "sample.git"]);
+    init(&s, "demo");
+    let added = s.chun(
+        "demo",
+        &[
+            "add",
+            "--yes",
+            &format!("git:file://{}", s.path("sample.git").display()),
+        ],
+    );
+    ok(&added);
+    assert!(stderr(&added).contains("using src as its library root"));
+    assert!(stderr(&added).contains("using the default branch"));
+    s.write(
+        "demo/src/main.ss",
+        "(import (chezscheme) (sample)) (display value)",
+    );
+    assert_eq!(ok(&s.chun("demo", &["run"])), "converted");
+}
+
+#[test]
+fn package_cli_cases_run_under_chun_test() {
+    let s = Sandbox::new("git-cli-chun-test");
+    let (url, commit) = fixture(&s, "example-lib", "", "");
+    let (parent, _) = fixture(
+        &s,
+        "parent",
+        "",
+        &format!("example-lib = {{ git = \"{url}\", branch = \"main\" }}"),
+    );
+    s.write(
+        ".gitconfig",
+        &format!("[url \"{url}\"]\ninsteadOf = https://github.com/fixture/example-lib\n"),
+    );
+    for project in ["suite", "plain", "short", "conflict"] {
+        init(&s, project);
+    }
+    manifest(
+        &s,
+        "conflict",
+        &format!(
+            "example-lib = {{ git = \"{url}\", tag = \"v1\" }}\nparent = {{ git = \"{parent}\", tag = \"v1\" }}"
+        ),
+    );
+    s.write(
+        "suite/test/git-cli.test.ss",
+        include_str!("fixtures/git-cli.test.ss"),
+    );
+    ok(&s.cmd_env(
+        common::chun(),
+        "suite",
+        &["test", "git-cli.test.ss"],
+        &[
+            ("CHUN_CLI", common::chun()),
+            ("GIT_FIXTURE_URL", &url),
+            ("GIT_FIXTURE_COMMIT", &commit),
+        ],
+    ));
 }

@@ -836,7 +836,9 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
   covers sorted paths, file bytes, executable bits and symlink targets,
   independent of timestamps and checkout configuration. Read tracked objects
   through system Git with argument vectors. Reject path traversal and links
-  escaping the package root. Treat manifests, hooks and build scripts as data.
+  escaping the package root. The cache uses private directories and rejects
+  corrupt content on use. Git submodule trees stay uninitialized. Treat
+  manifests, hooks and build scripts as data.
 - A warm locked install verifies content locally. An offline cache miss
   identifies the dependency and URL. On a cold online install, resolve the
   selector and fail if it moved or disappeared, then verify the pinned
@@ -849,6 +851,7 @@ GitHub Actions (chun-ktf.4, 2026-12-13), in `.github/workflows/release.yml`.
 - Trust exact repository URLs in the root chun.toml. On first use show the
   URL, commit and tree hash and require confirmation or --yes. A fingerprint
   requires a valid signature on the selected tag or commit from that key.
+  This uses the user's OpenPGP keyring or SSH allowed signers configuration.
   Akku index signature verification continues to apply to Akku dependencies.
 - Remove prunes the locked graph, tree displays each concrete source, and
   cache list and clean manage the shared package cache. Local bare Git

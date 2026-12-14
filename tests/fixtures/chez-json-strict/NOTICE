@@ -1,0 +1,7 @@
+Copyright 2026 Leslie Russell
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The test fixtures include files from another project, under its own
+license (not part of the installed libraries):
+  tests/fixtures/JSONTestSuite  JSONTestSuite, MIT License (see its LICENSE)

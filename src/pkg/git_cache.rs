@@ -2,6 +2,7 @@
 
 use super::git::{Repository, TempDir, git};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -12,12 +13,27 @@ pub fn directory(cache: &Path) -> PathBuf {
 }
 
 pub fn store(cache: &Path, repo: &Repository) -> Result<(String, PathBuf), String> {
+    store_tree(cache, repo, None)
+}
+
+fn store_tree(
+    cache: &Path,
+    repo: &Repository,
+    expected: Option<&str>,
+) -> Result<(String, PathBuf), String> {
     let trees = directory(cache);
     let stage = TempDir::create(&trees)?;
     let tree = stage.path().join("tree");
     fs::create_dir(&tree).map_err(|e| e.to_string())?;
     export(repo, &tree)?;
     let hash = hash_tree(&tree)?;
+    if let Some(expected) = expected
+        && hash != expected
+    {
+        return Err(format!(
+            "Git tree hash mismatch: expected {expected}, got {hash}"
+        ));
+    }
     package_root(&tree, repo.source.subdir.as_deref())?;
     let dest = trees.join(&hash);
     if lookup(cache, &hash)?.is_none() {
@@ -47,6 +63,7 @@ fn export(repo: &Repository, tree: &Path) -> Result<(), String> {
     let git_dir = repo.path();
     let entries = git(&git_dir, &["ls-tree", "-rz", "--full-tree", &repo.commit])?;
     let mut links = Vec::new();
+    let mut paths = BTreeMap::new();
     for entry in entries.split(|b| *b == 0).filter(|e| !e.is_empty()) {
         let entry = std::str::from_utf8(entry).map_err(|_| "Git tree contains a non-UTF-8 path")?;
         let (info, name) = entry.split_once('\t').ok_or("invalid Git tree entry")?;
@@ -56,6 +73,17 @@ fn export(repo: &Repository, tree: &Path) -> Result<(), String> {
         let oid = fields.next().ok_or("missing Git tree object ID")?;
         if !name.split('/').all(safe_component) {
             return Err(format!("unsafe Git tree path {name:?}"));
+        }
+        for path in Path::new(name)
+            .ancestors()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            let path = path.to_str().unwrap();
+            if let Some(other) = paths.insert(path.to_lowercase(), path)
+                && other != path
+            {
+                return Err(format!("colliding Git tree paths {other:?} and {path:?}"));
+            }
         }
         let dest = tree.join(name);
         fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -179,11 +207,18 @@ fn visit(
         let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
         if meta.is_symlink() {
             let target = fs::read_link(&path).map_err(|e| e.to_string())?;
-            let relative = target.components().all(|c| {
-                matches!(
-                    c,
-                    Component::Normal(_) | Component::CurDir | Component::ParentDir
-                )
+            let mut depth = rel.split('/').count() - 1;
+            let relative = target.components().all(|component| match component {
+                Component::Normal(_) => {
+                    depth += 1;
+                    true
+                }
+                Component::CurDir => true,
+                Component::ParentDir if depth != 0 => {
+                    depth -= 1;
+                    true
+                }
+                _ => false,
             });
             if !relative || !fs::canonicalize(&path).is_ok_and(|target| target.starts_with(root)) {
                 return Err(format!(
@@ -197,6 +232,60 @@ fn visit(
         if meta.is_dir() {
             visit(root, &path, f)?;
         }
+    }
+    Ok(())
+}
+
+/// Obtain locked content and take a private, verified snapshot for installation.
+pub fn materialize(
+    cache: &Path,
+    package: &super::lock::Locked,
+    dest: &Path,
+    offline: bool,
+) -> Result<(), String> {
+    let lock = package.git.as_ref().expect("Git package");
+    let context = |e: String| format!("{} ({}): {e}", package.name, package.url);
+    let cached = match lookup(cache, &package.sha256).map_err(context)? {
+        Some(path) => path,
+        None if offline => {
+            return Err(context(
+                "Git tree missing from cache in offline mode".into(),
+            ));
+        }
+        None => {
+            let repo = Repository::fetch(&cache.join("git"), &lock.source).map_err(|e| {
+                context(format!(
+                    "cannot restore locked Git commit {}: {e}",
+                    lock.commit
+                ))
+            })?;
+            if repo.commit != lock.commit {
+                return Err(context(format!(
+                    "Git ref {} moved or history was rewritten (locked {}, now {}); use chun update {} to accept the change",
+                    repo.reference, lock.commit, repo.commit, package.name
+                )));
+            }
+            repo.verify_signature().map_err(context)?;
+            store_tree(cache, &repo, Some(&package.sha256))
+                .map_err(context)?
+                .1
+        }
+    };
+    fs::create_dir(dest).map_err(|e| context(e.to_string()))?;
+    visit(&cached, &cached, &mut |from, rel, meta| {
+        let to = dest.join(rel);
+        if meta.is_dir() {
+            fs::create_dir(to)
+        } else if meta.is_symlink() {
+            fs::read_link(from).and_then(|target| symlink(target, to))
+        } else {
+            fs::copy(from, to).map(|_| ())
+        }
+        .map_err(|e| e.to_string())
+    })
+    .map_err(context)?;
+    if hash_tree(dest).map_err(context)? != package.sha256 {
+        return Err(context("Git cache tree changed during installation".into()));
     }
     Ok(())
 }
@@ -230,63 +319,4 @@ mod tests {
                 .contains("escapes the package root")
         );
     }
-}
-
-/// Obtain locked content and take a private, verified snapshot for installation.
-pub fn materialize(
-    cache: &Path,
-    package: &super::lock::Locked,
-    dest: &Path,
-    offline: bool,
-) -> Result<(), String> {
-    let lock = package.git.as_ref().expect("Git package");
-    let context = |e: String| format!("{} ({}): {e}", package.name, package.url);
-    let cached = match lookup(cache, &package.sha256).map_err(context)? {
-        Some(path) => path,
-        None if offline => {
-            return Err(context(
-                "Git tree missing from cache in offline mode".into(),
-            ));
-        }
-        None => {
-            let repo = Repository::fetch(&cache.join("git"), &lock.source).map_err(|e| {
-                context(format!(
-                    "cannot restore locked Git commit {}: {e}",
-                    lock.commit
-                ))
-            })?;
-            if repo.commit != lock.commit {
-                return Err(context(format!(
-                    "Git ref {} moved or history was rewritten (locked {}, now {}); use chun update {} to accept the change",
-                    repo.reference, lock.commit, repo.commit, package.name
-                )));
-            }
-            repo.verify_signature().map_err(context)?;
-            let (hash, path) = store(cache, &repo).map_err(context)?;
-            if hash != package.sha256 {
-                return Err(context(format!(
-                    "Git tree hash mismatch: expected {}, got {hash}",
-                    package.sha256
-                )));
-            }
-            path
-        }
-    };
-    fs::create_dir(dest).map_err(|e| context(e.to_string()))?;
-    visit(&cached, &cached, &mut |from, rel, meta| {
-        let to = dest.join(rel);
-        if meta.is_dir() {
-            fs::create_dir(to)
-        } else if meta.is_symlink() {
-            fs::read_link(from).and_then(|target| symlink(target, to))
-        } else {
-            fs::copy(from, to).map(|_| ())
-        }
-        .map_err(|e| e.to_string())
-    })
-    .map_err(context)?;
-    if hash_tree(dest).map_err(context)? != package.sha256 {
-        return Err(context("Git cache tree changed during installation".into()));
-    }
-    Ok(())
 }

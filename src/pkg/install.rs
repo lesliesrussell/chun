@@ -15,7 +15,7 @@
 
 use super::fetch::{fetch, sha256_hex};
 use super::lock::Locked;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -72,13 +72,13 @@ pub fn install_with_mode(
     // target path -> (package, is library file)
     let mut owners: BTreeMap<PathBuf, (String, bool)> = BTreeMap::new();
     let mut names: Vec<String> = Vec::new(); // chun-ul5: for (akku metadata)
-    for p in pkgs {
-        let dir = src_root.join(dir_name(p));
+    for (i, p) in pkgs.iter().enumerate() {
+        let dir = src_root.join(i.to_string());
+        let translation = src_root.join(format!("{i}~r7"));
         if let Some(git) = &p.git {
             super::git_cache::materialize(cache, p, &dir, offline)?;
             let root = super::git_cache::package_root(&dir, git.source.subdir.as_deref())?;
             let manifest = super::git_manifest::Manifest::read(&root, &p.url, Some(&p.name))?;
-            let translation = src_root.join(format!("{}~r7", dir_name(p)));
             let before = names.len();
             for (i, lib_root) in manifest.roots.iter().enumerate() {
                 names.extend(place(
@@ -96,13 +96,7 @@ pub fn install_with_mode(
             let bytes = archive(cache, p, offline)?;
             extract(&bytes, &p.url, &dir)
                 .map_err(|e| format!("{}: cannot unpack {}: {e}", p.name, p.url))?;
-            names.extend(place(
-                p,
-                &dir,
-                &new_lib,
-                &src_root.join(format!("{}~r7", dir_name(p))),
-                &mut owners,
-            )?);
+            names.extend(place(p, &dir, &new_lib, &translation, &mut owners)?);
         }
     }
     write_metadata(&new_lib, &mut names, &owners)?;
@@ -119,21 +113,6 @@ pub fn remove_all(state: &Path) {
 
 fn mkdir(d: &Path) -> Result<(), String> {
     fs::create_dir_all(d).map_err(|e| format!("cannot create {}: {e}", d.display()))
-}
-
-fn dir_name(p: &Locked) -> String {
-    let safe: String = p
-        .name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    format!("{}@{}", safe.trim_matches('-'), p.version)
 }
 
 /// The archive's bytes, from the cache or the network, verified.
@@ -204,22 +183,49 @@ fn extract(bytes: &[u8], url: &str, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+fn walk(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<String>,
+    follow_links: bool,
+    ancestors: &mut BTreeSet<PathBuf>,
+) {
     let Ok(rd) = fs::read_dir(dir) else { return };
-    let mut es: Vec<_> = rd.flatten().collect();
-    es.sort_by_key(|e| e.file_name());
-    for e in es {
-        let p = e.path();
-        match e.file_type() {
-            Ok(t) if t.is_dir() => walk(root, &p, out),
+    // Git links were confined to the package before placement. Avoid cycles
+    // while allowing files under a linked directory to keep their alias paths.
+    let real = if follow_links {
+        let Ok(real) = fs::canonicalize(dir) else {
+            return;
+        };
+        if !ancestors.insert(real.clone()) {
+            return;
+        }
+        Some(real)
+    } else {
+        None
+    };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let p = entry.path();
+        let kind = if follow_links {
+            fs::metadata(&p).map(|m| m.file_type())
+        } else {
+            entry.file_type()
+        };
+        match kind {
+            Ok(t) if t.is_dir() => walk(root, &p, out, follow_links, ancestors),
             Ok(t) if t.is_file() => out.push(
                 p.strip_prefix(root)
                     .unwrap()
                     .to_string_lossy()
                     .replace('\\', "/"),
             ),
-            _ => {} // symlinks inside packages are ignored
+            _ => {}
         }
+    }
+    if let Some(real) = real {
+        ancestors.remove(&real);
     }
 }
 
@@ -270,7 +276,7 @@ fn place(
     owners: &mut BTreeMap<PathBuf, (String, bool)>,
 ) -> Result<Vec<String>, String> {
     let mut files = Vec::new();
-    walk(dir, dir, &mut files);
+    walk(dir, dir, &mut files, p.git.is_some(), &mut BTreeSet::new());
     let candidates: Vec<&String> = files
         .iter()
         .filter(|f| f.ends_with(".sls") || f.ends_with(".sld"))

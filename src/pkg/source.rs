@@ -81,11 +81,16 @@ impl GitSource {
             },
         };
         // The @ in an SSH username or authority belongs to the URL.
-        let authority_end = body
-            .split_once("://")
-            .and_then(|(scheme, rest)| rest.find('/').map(|i| scheme.len() + 3 + i));
-        let (url, selector) = match body.rsplit_once('@') {
-            Some((url, reference)) if github || authority_end.is_some_and(|i| url.len() > i) => {
+        let ref_offset = if github {
+            Some(0)
+        } else {
+            body.split_once("://")
+                .and_then(|(scheme, rest)| rest.find('/').map(|i| scheme.len() + 3 + i))
+        };
+        let separator = ref_offset.and_then(|start| body[start..].find('@').map(|i| start + i));
+        let (url, selector) = match separator {
+            Some(i) => {
+                let (url, reference) = (&body[..i], &body[i + 1..]);
                 let selector = if is_commit(reference) {
                     Selector::Rev(reference.into())
                 } else {
@@ -228,6 +233,13 @@ mod tests {
                 .unwrap()
                 .selector,
             Selector::Default
+        );
+        assert_eq!(
+            GitSource::cli("git:ssh://git@example.org/org/repo@team/one@next")
+                .unwrap()
+                .unwrap()
+                .selector,
+            Selector::Named("team/one@next".into())
         );
         assert!(GitSource::cli("git:ext::anything").is_err());
         assert!(GitSource::cli("gh:org/repo@").is_err());

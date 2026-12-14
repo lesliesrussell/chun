@@ -1219,3 +1219,108 @@ fn update_named_holds_the_rest_and_says_why() {
     let o = s.chun("demo", &["update", "b"]);
     assert_eq!(o.status.code(), Some(1));
 }
+
+#[test]
+fn git_akku_manifest_depends_on_signed_akku_index() {
+    let s = Sandbox::new("git-akku");
+    let idx = registry(&s, &[alpha("1.0.0")]);
+    s.write(
+        "source/Akku.manifest",
+        r#"#!r6rs
+(import (akku format manifest))
+(display "this manifest must not execute")
+(akku-package ("from-git" "1.0.0")
+  (depends ("alpha" "^1.0.0")))
+"#,
+    );
+    s.write(
+        "source/from-git.sls",
+        r#"
+(library (from-git) (export value) (import (chezscheme) (alpha core))
+  (define value (string-append "git+" alpha-version)))
+"#,
+    );
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "first",
+        ],
+        &["tag", "v1"],
+    ] {
+        ok(&s.cmd("git", "source", args));
+    }
+    ok(&s.cmd("git", ".", &["clone", "--bare", "source", "source.git"]));
+    let url = format!("file://{}", s.path("source.git").display());
+    ok(&s.chun(".", &["init", "demo"]));
+    let env = [
+        ("CHUN_AKKU_INDEX", idx.as_str()),
+        ("CHUN_AKKU_KEY", &fixture_key("trusted")),
+    ];
+    ok(&s.cmd_env(
+        chun(),
+        "demo",
+        &["add", "--yes", &format!("git:{url}@v1")],
+        &env,
+    ));
+    s.write(
+        "demo/src/main.ss",
+        "(import (chezscheme) (from-git)) (display value)",
+    );
+    assert_eq!(ok(&s.chun("demo", &["run", "--offline"])), "git+1.0.0");
+    let tree = ok(&s.chun("demo", &["tree"]));
+    assert!(tree.contains("  alpha@1.0.0 [akku]"), "{tree}");
+}
+
+#[test]
+fn named_akku_update_preserves_entire_untargeted_lock_entry() {
+    let s = Sandbox::new("akku-lock-entry");
+    let idx = registry(&s, &[simple("a", "1.0.0", &[]), simple("b", "1.0.0", &[])]);
+    ok(&s.chun(".", &["init", "demo"]));
+    ok(&add(&s, "demo", &idx, &["a@>=1.0.0", "b"]));
+    let b_entry = |text: String| {
+        text.split("[[package]]")
+            .find(|entry| entry.contains("name = \"b\""))
+            .unwrap()
+            .to_owned()
+    };
+    let before = b_entry(read(&s, "demo/chun.lock"));
+    let mut substituted = simple("b", "1.0.0", &[("c", "1.0.0")]);
+    substituted.archive = gz(tarball(&[(
+        "b.sls",
+        "(library (b) (export v) (import (chezscheme)) (define v 'changed))",
+    )]));
+    let idx = registry(
+        &s,
+        &[
+            simple("a", "2.0.0", &[]),
+            substituted,
+            simple("c", "1.0.0", &[]),
+        ],
+    );
+    let env = [
+        ("CHUN_AKKU_INDEX", idx.as_str()),
+        ("CHUN_AKKU_KEY", &fixture_key("trusted")),
+    ];
+    ok(&s.cmd_env(chun(), "demo", &["update", "a"], &env));
+    let after = read(&s, "demo/chun.lock");
+    assert!(after.contains("version = \"2.0.0\""));
+    assert_eq!(b_entry(after.clone()), before);
+    let manifest = read(&s, "demo/chun.toml").replace("b = \"^1.0.0\"", "b = \"^2.0.0\"");
+    s.write("demo/chun.toml", &manifest);
+    let result = s.cmd_env(chun(), "demo", &["update", "a"], &env);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        stderr(&result).contains("chun.toml") && stderr(&result).contains("held"),
+        "{}",
+        stderr(&result)
+    );
+    assert_eq!(read(&s, "demo/chun.lock"), after);
+}

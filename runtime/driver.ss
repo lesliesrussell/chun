@@ -232,7 +232,7 @@
       (define (safe text)
         (unless (and (string? text)
                      (> (string-length text) 0)
-                     (not (exists char-iso-control? (string->list text))))
+                     (not (exists (lambda (c) (eq? (char-general-category c) (quote Cc))) (string->list text))))
           (error 'Akku.manifest "expected a non-empty string without control characters" text))
         text)
       (unless (and (list? decl) (>= (length decl) 2)

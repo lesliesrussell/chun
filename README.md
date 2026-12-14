@@ -79,14 +79,17 @@ Use `CHUN_OPENSSL_PREFIX` for a custom OpenSSL 3 build prefix.
 | Command | What it does |
 |---|---|
 | `chun init [dir]` | Create a project: `chun.toml`, `src/main.ss`, a library and a test. |
-| `chun run [file] [args...]` | Run a program (default: the `entry` in `chun.toml`). Imported libraries are compiled once and cached in `.chun/`. `chun run -- args` passes args to the entry. Outside a project, `chun run file.ss` finds libraries next to the file. |
+| `chun run [--offline] [file] [args...]` | Run a program (default: the `entry` in `chun.toml`). Imported libraries are compiled once and cached in `.chun/`. `chun run -- args` passes args to the entry. Outside a project, `chun run file.ss` finds libraries next to the file. |
 | `chun run --watch ...` | Rerun whenever a source file, `chun.toml` or `chun.lock` changes. |
 | `chun test [FILTER...]` | Run every `*.test.ss` file in the project in parallel. A file is selected when its path contains any FILTER. |
 | `chun build` | Compile the whole program into one executable (default `build/<name>`). |
-| `chun add pkg[@range]...` | Add packages from the [Akku](https://akkuscm.org) index. |
-| `chun install` | Install what `chun.toml` asks for, from `chun.lock` when it still fits (offline). |
+| `chun add SOURCE... [--yes]` | Add an [Akku](https://akkuscm.org) package, a Git URL, or a GitHub shorthand. |
+| `chun install [--offline] [--yes]` | Install dependencies from `chun.lock` when it covers the manifest. |
 | `chun remove pkg...` | Remove dependencies, and anything only they needed. |
-| `chun update [pkg...]` | Move packages to the newest versions their ranges allow. |
+| `chun update [pkg...\|--all]` | Refresh selected packages or all packages. |
+| `chun tree` | Show the locked dependency graph with each package’s source. |
+| `chun outdated` | Check whether locked Git tags and branches have moved. |
+| `chun cache list` / `chun cache clean` | List or clear shared package content. |
 | `chun --version` | Show chun's and Chez's versions. |
 
 Every command exits non-zero on failure and says why, usually with a
@@ -309,6 +312,73 @@ and index always give the same result.
   it.
 - R7RS packages are converted automatically, but some contain bugs of
   their own. In a spot check, 6 of 12 imported cleanly.
+
+## Packages from Git
+
+Git dependencies use system Git. Add a public repository by URL or with
+GitHub shorthand.
+
+```sh
+chun add git:https://github.com/lesliesrussell/chez-json-strict@v0.1.0
+chun add gh:lesliesrussell/chez-json-strict@v0.1.0
+chun add git:ssh://git@example.org/team/private-lib@main
+chun add --yes git:file:///absolute/path/to/local-lib.git
+```
+
+A CLI ref may be a full commit hash or an unambiguous tag or branch name.
+When a tag and branch share a name, choose one explicitly in the manifest.
+Omit the ref to use the repository’s default branch. chun reports when it
+uses that branch. Private repositories use your Git credential helpers or
+SSH configuration.
+
+```toml
+[dependencies]
+chez-json-strict = { git = "https://github.com/lesliesrussell/chez-json-strict", tag = "v0.1.0" }
+pinned-lib = { git = "ssh://git@example.org/team/pinned-lib", rev = "0123456789abcdef0123456789abcdef01234567" }
+tracking-lib = { git = "https://example.org/team/tracking-lib.git", branch = "main" }
+foo = { git = "https://example.org/team/monorepo.git", tag = "v1", subdir = "libs/foo" }
+local-lib = { git = "file:///absolute/path/to/local-lib.git" }
+signed-lib = { git = "https://example.org/team/signed-lib.git", tag = "v1", verify = "0123456789abcdef0123456789abcdef01234567" }
+```
+
+chun reads `chun.toml` or `Akku.manifest` from the selected package directory.
+If both are absent, it warns and uses `src` as the library root. A Git package
+can depend on Akku packages or other Git packages. R7RS libraries use the
+same conversion as Akku packages. Package manifests and build scripts are
+data during resolution and installation.
+
+On first use of a Git URL, chun displays the URL, commit and tree SHA-256
+and asks for confirmation. Use `--yes` with `add`, `install` or `update` to
+approve in noninteractive sessions. Approved URLs are stored in the project’s
+`chun.toml` under `[trust]` in the `git` array. A `verify` fingerprint
+requires a valid signature on the selected tag or commit. Use the full
+OpenPGP fingerprint for a key in your GPG keyring, or the `SHA256:…` SSH
+fingerprint for a key in your Git `gpg.ssh.allowedSignersFile`. Set that Git
+option to an absolute path. [Git signing configuration](https://git-scm.com/docs/git-config/2.55.1)
+
+Commit `chun.lock`. Locks containing Git packages use format version 2 and
+record the URL, requested ref, exact commit, checked-out tree SHA-256,
+package subdirectory and resolved dependencies. Akku-only locks still use
+version 1. A locked install verifies the tree before using it. If an online
+install needs to restore missing content, it checks whether the recorded
+ref still resolves to the locked commit. `chun outdated` checks remote refs
+even with a warm cache. Use `chun update NAME` to accept a moved ref for that
+package, or `chun update --all` to refresh the entire graph. Unmentioned
+entries stay pinned during a named update, including their content and edges.
+
+```sh
+chun install
+chun run --offline
+chun build
+chun tree
+chun cache list
+```
+
+`chun install --offline` and `chun run --offline` use the existing lock
+and shared package cache. They work in a fresh checkout with a warm cache.
+When cached content is missing, chun reports the package and its URL.
+`chun cache clean` clears cached package content for all projects.
+The cache lives under `$XDG_CACHE_HOME/chun` or `~/.cache/chun`.
 
 ## What `chun build` produces
 

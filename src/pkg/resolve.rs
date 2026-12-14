@@ -292,7 +292,7 @@ fn no_version_msg(
     let avail: Vec<String> = vs.iter().map(|v| v.to_string()).collect();
     msg += &format!("\n  available: {}", avail.join(", "));
     msg += if hold.contains_key(name) {
-        "\n  hint: name it too (`chun update <pkg> ...`), or run `chun update` to move everything"
+        "\n  hint: name it too (`chun update <pkg> ...`), or run `chun update --all` to move everything"
     } else {
         "\n  hint: relax the version range in chun.toml"
     };

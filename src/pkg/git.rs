@@ -3,6 +3,7 @@
 
 use super::source::{GitSource, Selector, is_commit};
 use std::fs;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,13 +13,15 @@ pub struct TempDir(PathBuf);
 impl TempDir {
     pub fn create(parent: &Path) -> Result<Self, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        fs::create_dir_all(parent)
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         loop {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!(".git-stage-{}-{id}", std::process::id()));
             let mut builder = fs::DirBuilder::new();
-            use std::os::unix::fs::DirBuilderExt;
             match builder.mode(0o700).create(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,

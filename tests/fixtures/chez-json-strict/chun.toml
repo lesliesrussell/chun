@@ -1,0 +1,11 @@
+# chez-json-9dt.2
+# Lets `chun test` run this repository's tests. Users of the package do not
+# need this file: chun and Akku find the libraries under src/ themselves.
+[package]
+name = "chez-json-strict"
+version = "0.1.0"
+# Libraries: (json-strict) is src/json-strict.sls. tests/lib holds
+# test-only helpers (.ss files, never installed by chun or Akku).
+libs = ["src", "tests/lib"]
+
+[dependencies]

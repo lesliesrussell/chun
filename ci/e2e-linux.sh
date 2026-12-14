@@ -47,10 +47,12 @@ cc_image() { # name, base image, install command
     printf 'FROM %s\nRUN %s\n' "$2" "$3" | $ENGINE build ${PLAT[@]+"${PLAT[@]}"} -q -t "$1" - >/dev/null
 }
 cc_image chun-e2e-cc:latest$SUF docker.io/library/debian:trixie-slim \
-    'apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev binutils >/dev/null && rm -rf /var/lib/apt/lists/*'
+    'apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev binutils git >/dev/null && rm -rf /var/lib/apt/lists/*'
 cc_image chun-e2e-cc-alpine:latest$SUF docker.io/library/alpine:3.22 \
-    'apk add --no-cache bash gcc musl-dev binutils >/dev/null'
+    'apk add --no-cache bash gcc musl-dev binutils git >/dev/null'
 
+# Create a local bare repository from the pinned, vendored library sources.
+cp -R tests/fixtures/chez-json-strict "$out/json-source"
 for img in chun-e2e-cc chun-e2e-cc-alpine; do
     echo "==> init/run/test/build in clean $img"
     $ENGINE run ${PLAT[@]+"${PLAT[@]}"} --rm -v "$out":/out -e STEPS="$STEPS" "$img:latest$SUF" bash -euo pipefail -c "
@@ -64,17 +66,41 @@ for img in chun-e2e-cc chun-e2e-cc-alpine; do
       is_static build/demo
       test -s build/demo.NOTICE
       grep -q 'musl C library' build/demo.NOTICE
-      cp build/demo /out/demo-$img"
+      cp build/demo /out/demo-$img
+      cd /tmp
+      cp -R /out/json-source json-source
+      git -C json-source init -q -b main
+      git -C json-source add .
+      GIT_AUTHOR_DATE='2026-12-14T00:00:00Z' GIT_COMMITTER_DATE='2026-12-14T00:00:00Z' \
+          git -C json-source -c user.name=Fixture -c user.email=fixture@example.org commit --no-gpg-sign -qm fixture
+      git -C json-source tag v0.1.0
+      git clone -q --bare json-source json-source.git
+      chun init json-demo
+      cd json-demo
+      chun add --yes git:file:///tmp/json-source.git@v0.1.0
+      cat > src/main.ss <<'SCHEME'
+(import (chezscheme) (json-strict))
+(display (json->string (json-read-string \"[1,true,null]\")))
+SCHEME
+      test \"\$(chun run)\" = '[1,true,null]'
+      test \"\$(chun run --offline)\" = '[1,true,null]'
+      chun build
+      is_static build/json-demo
+      cp build/json-demo /out/json-$img
+      cp chun.lock /out/json-$img.lock"
 done
 
+cmp "$out/json-chun-e2e-cc.lock" "$out/json-chun-e2e-cc-alpine.lock"
+
 echo "==> run the executables where there is nothing else"
-printf 'FROM scratch\nCOPY demo-chun-e2e-cc demo-chun-e2e-cc-alpine chun /\n' > "$out/Containerfile"
+printf 'FROM scratch\nCOPY demo-chun-e2e-cc demo-chun-e2e-cc-alpine json-chun-e2e-cc json-chun-e2e-cc-alpine chun /\n' > "$out/Containerfile"
 cp "$out/Containerfile" "$out/Dockerfile" # chun-ktf.3: docker only reads Dockerfile
 $ENGINE build ${PLAT[@]+"${PLAT[@]}"} -q -t chun-e2e-scratch:latest$SUF "$out" >/dev/null
 for d in demo-chun-e2e-cc demo-chun-e2e-cc-alpine; do
     got=$($ENGINE run ${PLAT[@]+"${PLAT[@]}"} --rm chun-e2e-scratch:latest$SUF "/$d" Linux)
     echo "scratch: $d -> $got"
     [ "$got" = "Hello, Linux!" ]
+    [ "$($ENGINE run "${PLAT[@]}" --rm chun-e2e-scratch:latest$SUF "/json-${d#demo-}")" = '[1,true,null]' ]
 done
 $ENGINE run ${PLAT[@]+"${PLAT[@]}"} --rm chun-e2e-scratch:latest$SUF /chun --version
 for base in docker.io/library/alpine:3.22 docker.io/library/debian:trixie-slim; do
@@ -82,6 +108,7 @@ for base in docker.io/library/alpine:3.22 docker.io/library/debian:trixie-slim; 
         got=$($ENGINE run ${PLAT[@]+"${PLAT[@]}"} --rm -v "$out/$d":/demo:ro "$base" /demo Linux)
         echo "$base: $d -> $got"
         [ "$got" = "Hello, Linux!" ]
+        [ "$($ENGINE run "${PLAT[@]}" --rm -v "$out/json-${d#demo-}":/json:ro "$base" /json)" = '[1,true,null]' ]
     done
 done
 echo "PASS: e2e-linux"

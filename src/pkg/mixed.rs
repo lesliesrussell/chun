@@ -192,6 +192,15 @@ impl<'a> Graph<'a> {
                 held.insert(package.name.clone(), package.version.clone());
             }
         }
+        let constraints = akku
+            .keys()
+            .map(|name| (name, "chun.toml"))
+            .chain(self.extra.iter().map(|(name, _, by)| (name, by.as_str())));
+        for (name, by) in constraints {
+            if let Some((git, git_by)) = self.git.get(name) {
+                return Err(source_conflict(name, &git.url, git_by, by));
+            }
+        }
         let index = match index {
             None if !akku.is_empty() || !self.extra.is_empty() => {
                 Some(AkkuIndex::fetch(self.cache, config)?)
@@ -312,9 +321,14 @@ impl Registry for Overlay<'_> {
     }
 
     fn unavailable(&self, name: &str, requirers: &[&str]) -> Option<String> {
-        self.git.get(name).map(|(git, by)| format!(
-            "conflicting sources for `{name}`: Git {} (required by {by}) and Akku (required by {})",
-            git.url, requirers.join(", ")
-        ))
+        self.git
+            .get(name)
+            .map(|(git, by)| source_conflict(name, &git.url, by, &requirers.join(", ")))
     }
+}
+
+fn source_conflict(name: &str, url: &str, git_by: &str, akku_by: &str) -> String {
+    format!(
+        "conflicting sources for `{name}`: Git {url} (required by {git_by}) and Akku (required by {akku_by})"
+    )
 }

@@ -29,6 +29,12 @@ fn project() -> Project {
     }
 }
 
+fn locked_project() -> (Project, std::fs::File) {
+    let p = project();
+    let guard = crate::project::lock(&p.state_dir());
+    (checked(Project::load(&p.root)), guard)
+}
+
 pub fn add(args: &[String]) -> i32 {
     let (yes, args) = yes_flag(args);
     if args.is_empty() || args.iter().any(|a| a.starts_with('-')) {
@@ -37,8 +43,7 @@ pub fn add(args: &[String]) -> i32 {
             None,
         );
     }
-    let p = project();
-    let _guard = crate::project::lock(&p.state_dir());
+    let (p, _guard) = locked_project();
     let mut roots = p.deps.clone();
     let previous = read_lock(&p);
     let cache = cache_dir();
@@ -137,8 +142,7 @@ pub fn install_cmd(args: &[String]) -> i32 {
         [flag] if flag == "--offline" => true,
         _ => fail("usage: chun install [--offline] [--yes]", None),
     };
-    let p = project();
-    let _guard = crate::project::lock(&p.state_dir());
+    let (p, _guard) = locked_project();
     sync(&p, &p.deps, offline, false, yes, true);
     0
 }
@@ -214,8 +218,7 @@ pub fn remove(args: &[String]) -> i32 {
     if args.is_empty() || args.iter().any(|a| a.starts_with('-')) {
         fail("usage: chun remove <package> ...", None);
     }
-    let p = project();
-    let _guard = crate::project::lock(&p.state_dir());
+    let (p, _guard) = locked_project();
     let mut roots = p.deps.clone();
     for name in args {
         if roots.remove(name).is_none() {
@@ -258,8 +261,7 @@ pub fn update(args: &[String]) -> i32 {
         args if args.iter().all(|a| !a.starts_with('-')) => args,
         _ => fail("usage: chun update [--all | package ...]", None),
     };
-    let p = project();
-    let _guard = crate::project::lock(&p.state_dir());
+    let (p, _guard) = locked_project();
     let previous = read_lock(&p);
     let old: BTreeMap<&str, &crate::pkg::lock::Locked> = previous
         .iter()
@@ -311,7 +313,7 @@ pub fn update(args: &[String]) -> i32 {
         }
     }
     for (name, old) in old {
-        if !lock.packages.iter().any(|p| &p.name == name) {
+        if !lock.packages.iter().any(|p| p.name == name) {
             println!("removed {name} {}", old.version);
             changed = true;
         }
