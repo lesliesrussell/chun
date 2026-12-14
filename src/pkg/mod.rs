@@ -8,6 +8,7 @@ pub mod lock;
 pub mod resolve;
 pub mod semver;
 pub mod sig;
+pub mod source;
 
 use semver::{Range, Version};
 

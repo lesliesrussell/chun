@@ -1,6 +1,7 @@
 // chun-bru
 //! Locating a project and reading its chun.toml.
 
+use crate::pkg::source::Dependency;
 use std::fs;
 use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
@@ -15,8 +16,8 @@ pub struct Project {
     pub entry: PathBuf,
     /// Source library directories, absolute.
     pub lib_dirs: Vec<PathBuf>,
-    /// chun-q6d: [dependencies] name -> range string.
-    pub deps: std::collections::BTreeMap<String, String>,
+    /// [dependencies] keyed by package name.
+    pub deps: std::collections::BTreeMap<String, Dependency>,
     // chun-4lx
     /// [registry] settings (environment variables override them).
     pub registry: RegistryConfig,
@@ -105,13 +106,9 @@ impl Project {
                 .as_table_like()
                 .ok_or_else(|| format!("{}: [dependencies] must be a table", path.display()))?;
             for (k, v) in t.iter() {
-                let r = v.as_str().ok_or_else(|| {
-                    format!(
-                        "{}: dependency `{k}` must be a version range string, e.g. \"^1.0.0\"",
-                        path.display()
-                    )
-                })?;
-                deps.insert(k.to_string(), r.to_string());
+                let source = Dependency::parse(v)
+                    .map_err(|e| format!("{}: dependency `{k}`: {e}", path.display()))?;
+                deps.insert(k.to_string(), source);
             }
         }
         // chun-4lx

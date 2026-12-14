@@ -10,6 +10,7 @@ use crate::pkg::install;
 use crate::pkg::lock::{LOCKFILE, Lock};
 use crate::pkg::resolve::{resolve, resolve_held};
 use crate::pkg::semver::{Range, Version};
+use crate::pkg::source::{Dependency, GitSource};
 use crate::pkg::{Registry, Release};
 use crate::project::{MANIFEST, Project, cache_dir};
 use std::collections::BTreeMap;
@@ -31,7 +32,13 @@ fn project() -> Project {
 fn manifest_ranges(p: &Project) -> BTreeMap<String, Range> {
     p.deps
         .iter()
-        .map(|(n, r)| {
+        .map(|(n, source)| {
+            let Dependency::Akku(r) = source else {
+                fail(
+                    &format!("Git dependency `{n}` is not yet installable"),
+                    None,
+                );
+            };
             let rg = Range::parse(r)
                 .unwrap_or_else(|e| fail(&format!("{MANIFEST}: dependency `{n}`: {e}"), None));
             (n.clone(), rg)
@@ -45,6 +52,14 @@ pub fn add(args: &[String]) -> i32 {
             "usage: chun add <package>[@range] ...",
             Some("e.g. `chun add chez-srfi` or `chun add 'chez-srfi@^0.0.0-akku'`"),
         );
+    }
+    for arg in args {
+        if let Some(source) = GitSource::cli(arg).unwrap_or_else(|e| fail(&e, None)) {
+            fail(
+                &format!("Git dependency {} is not yet installable", source.url),
+                None,
+            );
+        }
     }
     let p = project();
     let mut roots = manifest_ranges(&p);
