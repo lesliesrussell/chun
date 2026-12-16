@@ -1,0 +1,104 @@
+.TH CHUN 1 "December 15, 2026"
+.SH NAME
+chun \- build, run, and test Chez Scheme projects
+.SH SYNOPSIS
+.B chun
+.I command
+.RI [ arguments ]
+.SH DESCRIPTION
+Chun embeds Chez Scheme and manages project dependencies, compilation,
+and testing. Project settings come from
+.B chun.toml
+and resolved dependencies are recorded in
+.BR chun.lock .
+.SH COMMANDS
+.TP
+.BI "init " "[directory]"
+Create a project in the given directory or the current directory.
+.TP
+.BI "run " "[\-\-watch] [\-\-offline] [file] [arguments ...]"
+Run a Scheme file or the project entry point. Use
+.B "run \-\- arguments"
+to pass arguments to the entry point. Put
+.B \-\-watch
+first to rerun on changes.
+.B \-\-offline
+uses cached dependencies.
+.TP
+.BI "build " "[\-o path] [\-\-optimize\-level level] [\-\-petite]"
+Build a standalone executable. The default output is
+.IB build/ name .
+.B \-\-out
+is an alias for
+.BR \-o .
+Optimization levels range from 0 to 3 and default to 2.
+.B \-\-petite
+omits the runtime compiler. Building requires a C compiler.
+.TP
+.BI "test " "[filter ...] [options]"
+Run project files ending in
+.BR .test.ss .
+Filters select files whose paths contain any given filter.
+.RS
+.TP
+.B \-\-json
+Print machine-readable results.
+.TP
+.BR \-j ", " \-\-jobs " " \fIN\fR
+Run up to N test files in parallel.
+.TP
+.BI "\-\-timeout " seconds
+Limit each file to the given number of seconds (default 120).
+.TP
+.BI "\-\-test\-timeout " milliseconds
+Limit each test to the given number of milliseconds (default 5000).
+.TP
+.B \-\-only
+Run only tests marked
+.BR test\-only .
+.TP
+.B \-\-watch
+Rerun tests on changes.
+.TP
+.BR \-v ", " \-\-verbose
+Show individual test results.
+.RE
+.TP
+.BI "add " "source ... [\-\-yes]"
+Add Akku dependencies or direct Git sources.
+Git source syntax is
+.BR git: "\fIURL\fR[@ref]"
+or
+.BR gh: "\fIowner/repo\fR[@ref]."
+.B \-\-yes
+approves new Git URLs in noninteractive sessions.
+.TP
+.BI "install " "[\-\-offline] [\-\-yes]"
+Install project dependencies, using the lockfile when it covers the manifest.
+Use
+.B \-\-offline
+to install from the cache.
+.TP
+.BI "remove " "package ..."
+Remove dependencies and any packages that only they needed.
+.TP
+.BI "update " "[package ... | \-\-all] [\-\-yes]"
+Refresh selected dependencies or all dependencies.
+.TP
+.B tree
+Show the locked dependency graph and its sources.
+.TP
+.B outdated
+Check whether locked Git tags and branches have moved.
+.TP
+.BR "cache list", " cache clean"
+List or clear cached package content.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Show command help.
+.TP
+.BR \-V ", " \-\-version
+Show the Chun and embedded Chez Scheme versions.
+.SH EXIT STATUS
+Zero on success and nonzero on failure.

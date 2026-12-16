@@ -30,6 +30,8 @@ chun build          # build/hello: one file, runs without Chez
 brew install lesliesrussell/chun/chun
 ```
 
+Run `man chun` for the installed command and flag reference.
+
 On macOS, Homebrew builds chun from source against its own Chez Scheme, so
 it runs on your macOS version. On Linux it installs the static release
 binary.

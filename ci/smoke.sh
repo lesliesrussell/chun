@@ -18,7 +18,7 @@ work=$(mktemp -d); trap '/bin/rm -rf "$work"' EXIT
 tar -C "$work" -xzf "$archive"
 name=$(basename "$archive" .tar.gz)
 got=$(cd "$work" && find . -mindepth 1 | LC_ALL=C sort | tr '\n' ' ')
-want="./$name ./$name/LICENSE ./$name/NOTICE ./$name/README.md ./$name/THIRD-PARTY-LICENSES ./$name/chun "
+want="./$name ./$name/LICENSE ./$name/NOTICE ./$name/README.md ./$name/THIRD-PARTY-LICENSES ./$name/chun ./$name/chun.1 "
 [ "$got" = "$want" ] || die "archive contents: got '$got', want '$want'"
 
 if command -v scheme >/dev/null || command -v chez >/dev/null; then

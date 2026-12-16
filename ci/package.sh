@@ -3,7 +3,7 @@
 # Package one release archive:
 #   ci/package.sh TARGET BINARY
 # makes dist/chun-VERSION-TARGET.tar.gz (VERSION from Cargo.toml) holding
-# chun-VERSION-TARGET/{chun, NOTICE, LICENSE, THIRD-PARTY-LICENSES, README.md},
+# chun-VERSION-TARGET/{chun, chun.1, NOTICE, LICENSE, THIRD-PARTY-LICENSES, README.md},
 # and dist/chun-VERSION-TARGET.tar.gz.sha256.
 # Needs dist/THIRD-PARTY-LICENSES (`just licenses`). Fails on anything missing.
 set -euo pipefail
@@ -26,7 +26,7 @@ name="chun-$version-$target"
 stage=$(mktemp -d); trap '/bin/rm -rf "$stage"' EXIT
 mkdir "$stage/$name"
 /bin/cp "$bin" "$stage/$name/chun"
-/bin/cp NOTICE LICENSE README.md dist/THIRD-PARTY-LICENSES "$stage/$name/"
+/bin/cp NOTICE LICENSE README.md man/chun.1 dist/THIRD-PARTY-LICENSES "$stage/$name/"
 chmod 755 "$stage/$name/chun"
 
 mkdir -p dist

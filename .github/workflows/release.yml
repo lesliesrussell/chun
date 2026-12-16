@@ -1,7 +1,7 @@
 # chun-ktf.4
 # On a version tag (v*): check the tag against Cargo.toml and CHANGELOG.md,
 # test and build chun for macOS arm64 and static Linux x86_64 and arm64,
-# package each with NOTICE, LICENSE, THIRD-PARTY-LICENSES and README, smoke
+# package each with the manual, NOTICE, LICENSE, THIRD-PARTY-LICENSES and README, smoke
 # test the packaged binary, then publish the archives and SHA256SUMS as a
 # GitHub release whose notes are the CHANGELOG section.
 # Run by hand (workflow_dispatch) it is a dry run: everything but publishing,
