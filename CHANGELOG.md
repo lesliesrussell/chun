@@ -9,6 +9,10 @@ release notes, so every release needs one here before it is tagged.
 
 ## [Unreleased]
 
+- Added `chun chezstro` to create, build, serve, and check Chezstro sites from
+  Chun. The command forwards all arguments through Bun to the installed
+  Chezstro CLI.
+
 ## [0.2.0] - 2026-12-14
 
 - Added the built-in `(chun json)` module for parsing and serializing JSON.

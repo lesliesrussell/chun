@@ -85,6 +85,7 @@ Use `CHUN_OPENSSL_PREFIX` for a custom OpenSSL 3 build prefix.
 | `chun run --watch ...` | Rerun whenever a source file, `chun.toml` or `chun.lock` changes. |
 | `chun test [FILTER...]` | Run every `*.test.ss` file in the project in parallel. A file is selected when its path contains any FILTER. |
 | `chun build` | Compile the whole program into one executable (default `build/<name>`). |
+| `chun chezstro [args...]` | Run Chezstro to create, build, serve, and check static sites. |
 | `chun add SOURCE... [--yes]` | Add an Akku package, a `git:<url>[@ref]` source, or a `gh:<owner>/<repo>[@ref]` source. |
 | `chun install [--offline] [--yes]` | Install dependencies from `chun.lock` when it covers the manifest. |
 | `chun remove pkg...` | Remove dependencies, and anything only they needed. |
@@ -96,6 +97,32 @@ Use `CHUN_OPENSSL_PREFIX` for a custom OpenSSL 3 build prefix.
 
 Every command exits non-zero on failure and says why, usually with a
 `hint:` line.
+
+### Chezstro sites
+
+Install Bun and Chezstro and make sure both are on your `PATH`. Use
+`chun chezstro --help` for the commands and options supported by your installed
+Chezstro. Chun forwards arguments directly, so interactive setup and dev server
+hotkeys work as they do in Chezstro.
+
+| Command | What it does |
+|---|---|
+| `chun chezstro new [dir] [options]` | Create a site from a template. |
+| `chun chezstro build [dir]` | Build the site into `dist/`. |
+| `chun chezstro dev [dir] [options]` | Serve with rebuild-on-save and live reload. |
+| `chun chezstro preview [dir] [options]` | Serve the built site and on-demand pages. |
+| `chun chezstro serve [dir] [options]` | Run the production server, an alias for `preview`. |
+| `chun chezstro add <name>... [dir]` | Set up integrations. |
+| `chun chezstro routes [dir]` | List the routes in `src/pages`. |
+| `chun chezstro info [dir]` | Show versions, install location, and project settings. |
+| `chun chezstro check [dir]` | Build in a scratch directory and report broken links, missing anchors, and missing alt text. |
+
+```sh
+chun chezstro new my-site --template blog --title "My Site" --yes --no-git
+chun chezstro build my-site
+chun chezstro check my-site
+chun chezstro dev my-site --port 4321 --open
+```
 
 ### `chun test` options
 

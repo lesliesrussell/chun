@@ -35,6 +35,14 @@ Optimization levels range from 0 to 3 and default to 2.
 .B \-\-petite
 omits the runtime compiler. Building requires a C compiler.
 .TP
+.BI "chezstro " "[arguments ...]"
+Run the Chezstro static site generator, forwarding all arguments.
+Requires Bun and Chezstro on
+.BR PATH .
+Run
+.B "chun chezstro \-\-help"
+for the available commands and options.
+.TP
 .BI "test " "[filter ...] [options]"
 Run project files ending in
 .BR .test.ss .

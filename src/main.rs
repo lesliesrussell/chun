@@ -13,6 +13,7 @@ mod test;
 mod watch; // chun-4ud
 
 use std::process::exit;
+use std::{os::unix::process::CommandExt, process::Command};
 
 const USAGE: &str = "\
 chun — a toolchain for Chez Scheme
@@ -25,6 +26,7 @@ Commands:
                         [--watch] first: rerun when a source file changes
   build [-o PATH]       Build a self-contained executable (default: build/<name>)
                         [--petite] [--optimize-level 0-3]
+  chezstro [args...]    Run the Chezstro static site generator (see --help)
   add <source>...       Add Akku packages or Git sources [--yes]
   install               Install locked dependencies [--offline] [--yes]
   remove <pkg>...       Remove dependencies (and what only they needed)
@@ -48,6 +50,26 @@ pub fn fail(what: &str, hint: Option<&str>) -> ! {
     exit(1)
 }
 
+fn run_chezstro(args: &[String]) -> ! {
+    // Replace each launcher so Chezstro owns the terminal and receives signals directly.
+    let forward = r#"
+const executable = Bun.which("chezstro");
+if (!executable) {
+    console.error("error: chezstro was not found on PATH");
+    process.exit(127);
+}
+process.execve(executable, [executable, ...process.argv.slice(1)]);
+"#;
+    let error = Command::new("bun")
+        .args(["-e", forward, "--"])
+        .args(args)
+        .exec();
+    fail(
+        &format!("could not launch Bun for Chezstro: {error}"),
+        Some("install Bun and make sure bun is on PATH"),
+    );
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (cmd, rest) = match args.split_first() {
@@ -67,6 +89,7 @@ fn main() {
         }
         "run" => run::main(rest),
         "build" => build::main(rest),
+        "chezstro" => run_chezstro(rest),
         "test" => test::main(rest),
         "add" => add::add(rest),
         "install" => add::install_cmd(rest),
