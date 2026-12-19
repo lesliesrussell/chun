@@ -9,9 +9,12 @@ release notes, so every release needs one here before it is tagged.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-19
+
 - Added `chun chezstro` to create, build, serve, and check Chezstro sites from
   Chun. The command forwards all arguments through Bun to the installed
   Chezstro CLI.
+- Included the `chun(1)` manual in release archives.
 
 ## [0.2.0] - 2026-12-14
 

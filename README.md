@@ -9,9 +9,9 @@ packages, test it, and build it into one self-contained executable. You
 don't need Chez Scheme installed to use chun. It carries Chez 10.4.1
 inside it.
 
-> **Status: 0.2.0 preview.** This release adds direct Git dependencies,
-> offline package installs, and built-in JSON, SQLite, HTTP, WebSocket,
-> and TLS modules. [0.2.0 release notes](https://github.com/lesliesrussell/chun/releases/tag/v0.2.0)
+> **Status: 0.2.1 preview.** This release adds the `chun chezstro` command
+> and includes the manual in release archives.
+> [0.2.1 release notes](https://github.com/lesliesrussell/chun/releases/tag/v0.2.1)
 
 ```sh
 chun init hello && cd hello
@@ -48,7 +48,7 @@ binary.
   downloaded binary (it is not notarized), so prefer Homebrew there.
 
 ```sh
-v=0.2.0 t=x86_64-unknown-linux-musl
+v=0.2.1 t=x86_64-unknown-linux-musl
 curl -LO https://github.com/lesliesrussell/chun/releases/download/v$v/chun-$v-$t.tar.gz
 tar xzf chun-$v-$t.tar.gz
 sudo install chun-$v-$t/chun /usr/local/bin/
