@@ -9,6 +9,8 @@ release notes, so every release needs one here before it is tagged.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-24
+
 <!-- chun-nwo -->
 - Fixed programs that never ended, and used gigabytes of memory, when whoever
   read their output had gone (`app | head -1`). They now exit with status 141,
