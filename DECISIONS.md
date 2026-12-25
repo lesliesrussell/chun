@@ -125,9 +125,12 @@ what the license requires. Details in D12.
   had gone, the error handler flushed again, failed again, and so on for ever.
   `runtime/ending.ss`, shared by the driver and the build launcher, now guards
   every write at the end: a gone reader → **141**, silently, as a shell reports
-  SIGPIPE; another reason → the message and 1; a status other than 0 is kept.
+  SIGPIPE; another reason → the message, and 1; the program's own status is kept
+  when it is not 0, and the message is still given.
   A program that catches the write error and then calls `(exit 0)` still gets
-  141, as its text is still waiting to be written.
+  141, as its text is still waiting to be written. A program that replaces
+  `base-exception-handler` with one that prints is on its own: it can still
+  go round for ever when the reader is gone.
 - Exit codes: user program's `(exit n)` → n; uncaught error → **1** (Chez's
   message plus a `hint:` for known-fixable cases such as library not found);
   Ctrl-C → 130; driver protocol misuse (a chun bug) → 2. The spike used 70 for

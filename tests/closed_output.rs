@@ -20,6 +20,21 @@ const MAIN: &str = r#"(import (chezscheme))
       [(string=? what "handler-raises")
        (exit-handler (lambda args (error 'handler "in the handler")))
        (error 'main "went wrong")]
+      [(string=? what "handler-recovers")
+       (let ([old (exit-handler)] [n 0] [again #f])
+         (call/cc (lambda (k) (set! again k)))
+         (set! n (+ n 1))
+         (exit-handler (lambda args (again #f)))
+         (when (< n 5) (error 'main "try again"))
+         (exit-handler old)
+         (display n)
+         (exit (+ n 10)))]
+      [(string=? what "printer-warns")
+       (let ()
+         (define-record-type thing (fields a))
+         (record-writer (record-type-descriptor thing)
+           (lambda (r p wr) (warning 'writer "careful") (display "<thing>" p)))
+         (error 'main "bad value" (make-thing 1)))]
       [(member what '("printer" "printer-warning"))
        (let ()
          (define-record-type thing (fields a))
@@ -60,6 +75,18 @@ fn check(s: &Sandbox, exe: &str, before: &[&str]) {
     ends("handler-prints", Out::Read, 0, "");
     // A handler or a printer that raises neither loops nor hides the error.
     ends("handler-raises", Out::Read, 1, "went wrong");
+    ends("handler-raises", Out::Read, 1, "in the handler");
+    ends("handler-recovers", Out::Read, 15, "try again");
+    ends("printer-warns", Out::Read, 1, "careful");
+    ends(
+        "printer-warns",
+        Out::Read,
+        1,
+        "bad value with irritant <thing>",
+    );
+    // One lost write is told once.
+    let (_, err) = run("long", Out::Unwritable);
+    assert_eq!(err.matches("bad file descriptor").count(), 1, "{err}");
     ends("printer", Out::Read, 1, "not-a-pair is not a pair");
     ends("printer-warning", Out::Read, 0, "not-a-pair is not a pair");
 }
