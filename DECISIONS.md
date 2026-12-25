@@ -120,6 +120,12 @@ what the license requires. Details in D12.
 - **Bug found and fixed:** Chez's `exit` does not flush buffered output, so
   output was lost when stdout was a pipe. The driver (and the build launcher)
   wrap `exit-handler` to flush first, which also covers user calls to `exit`.
+<!-- chun-nwo -->
+- **Bug found and fixed:** when that flush failed because the reader of a pipe
+  had gone, the error handler flushed again, failed again, and so on for ever.
+  `runtime/ending.ss`, shared by the driver and the build launcher, now guards
+  every write at the end: a gone reader → **141**, silently, as a shell reports
+  SIGPIPE; another reason → the message and 1; a status other than 0 is kept.
 - Exit codes: user program's `(exit n)` → n; uncaught error → **1** (Chez's
   message plus a `hint:` for known-fixable cases such as library not found);
   Ctrl-C → 130; driver protocol misuse (a chun bug) → 2. The spike used 70 for

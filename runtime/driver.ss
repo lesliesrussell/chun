@@ -52,33 +52,8 @@
                       (map car (library-directories)))]
              [else #f]))))
 
-  ;; Uncaught conditions: print Chez's own message (plus a hint), exit 1.
-  ;; Warnings are printed and execution continues, as in stock Chez.
-  (define (flush-all)
-    (flush-output-port (current-output-port))
-    (flush-output-port (current-error-port)))
-
-  (define (install-handlers)
-    ;; Chez's exit does not flush buffered output (lost when stdout is a
-    ;; pipe), so every exit, including one called by user code, flushes first.
-    (let ([exit/orig (exit-handler)])
-      (exit-handler (lambda args (flush-all) (apply exit/orig args))))
-    (base-exception-handler
-      (lambda (c)
-        (fresh-line (current-output-port))
-        (flush-output-port (current-output-port))
-        (cond
-          [(and (warning? c) (not (serious-condition? c)))
-           (display-condition c (current-error-port))
-           (newline (current-error-port))]
-          [else
-           (display-condition c (current-error-port))
-           (newline (current-error-port))
-           (let ([h (hint-for c)])
-             (when h (eprintf "  hint: ~a~%" h)))
-           (exit 1)])))
-    (reset-handler (lambda () (exit 1)))
-    (keyboard-interrupt-handler (lambda () (exit 130))))
+  (include "ending.ss") ; chun-nwo
+  (define (install-handlers) (install-ending! hint-for))
 
   (define (setup-libs libs opts)
     (library-directories libs)

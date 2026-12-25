@@ -366,6 +366,8 @@ fn run_script(chez: &Path, out: &Path, script: &str, product: &Path) {
         "{}.build.ss",
         product.file_name().unwrap().to_string_lossy()
     ));
+    // chun-nwo: where (include "...") in the runtime files looks
+    let script = format!("(source-directories (list {}))\n{script}", sq(out));
     fs::write(&sp, script).unwrap();
     let st = Command::new(chez)
         .arg("--script")

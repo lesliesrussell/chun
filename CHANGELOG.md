@@ -9,6 +9,14 @@ release notes, so every release needs one here before it is tagged.
 
 ## [Unreleased]
 
+<!-- chun-nwo -->
+- Fixed programs that never ended, and used gigabytes of memory, when whoever
+  read their output had gone (`app | head -1`). They now exit with status 141,
+  or with their own when it is not 0. This holds for `chun run` and for
+  executables made by `chun build`, which must be built again.
+- Output that cannot be written for another reason, such as a full disk, is
+  reported on stderr with exit status 1.
+
 ## [0.2.1] - 2026-12-19
 
 - Added `chun chezstro` to create, build, serve, and check Chezstro sites from

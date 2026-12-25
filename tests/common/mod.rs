@@ -55,6 +55,22 @@ impl Sandbox {
             .unwrap_or_else(|e| panic!("spawn {exe}: {e}"))
     }
 
+    // chun-nwo
+    /// Runs `exe` through sh with `redirect` (such as `| true`) and returns its
+    /// exit status. The CPU limit ends a program that spins, which would
+    /// otherwise use gigabytes of memory in seconds.
+    pub fn status_when_piped(&self, exe: &str, cwd: &str, args: &str, redirect: &str) -> String {
+        let script = format!(
+            "ulimit -t 2; {{ \"$0\" {args}; echo $? >\"$HOME/status\"; }} 2>\"$HOME/err\" {redirect}"
+        );
+        let _ = std::fs::remove_file(self.path("status"));
+        self.cmd("/bin/sh", cwd, &["-c", &script, exe]);
+        std::fs::read_to_string(self.path("status"))
+            .unwrap_or_else(|_| "none".into())
+            .trim()
+            .to_string()
+    }
+
     pub fn path(&self, rel: &str) -> PathBuf {
         self.dir.join(rel)
     }
