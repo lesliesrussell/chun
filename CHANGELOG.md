@@ -15,7 +15,9 @@ release notes, so every release needs one here before it is tagged.
   or with their own when it is not 0. This holds for `chun run` and for
   executables made by `chun build`, which must be built again.
 - Output that cannot be written for another reason, such as a full disk, is
-  reported on stderr with exit status 1.
+  reported on stderr. The exit status is then 1, unless the program chose
+  another than 0.
+- A program's own `exit-handler` that raises no longer makes it run for ever.
 
 ## [0.2.1] - 2026-12-19
 

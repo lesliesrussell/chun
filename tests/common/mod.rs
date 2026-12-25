@@ -3,12 +3,22 @@
 //! and an isolated cache (XDG_CACHE_HOME) so tests never touch the user's.
 #![allow(dead_code)]
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 pub fn chun() -> &'static str {
     env!("CARGO_BIN_EXE_chun")
+}
+
+// chun-nwo
+#[derive(Clone, Copy)]
+pub enum Out {
+    Read,
+    ReaderGone,
+    Unwritable,
 }
 
 pub struct Sandbox {
@@ -56,19 +66,63 @@ impl Sandbox {
     }
 
     // chun-nwo
-    /// Runs `exe` through sh with `redirect` (such as `| true`) and returns its
-    /// exit status. The CPU limit ends a program that spins, which would
-    /// otherwise use gigabytes of memory in seconds.
-    pub fn status_when_piped(&self, exe: &str, cwd: &str, args: &str, redirect: &str) -> String {
-        let script = format!(
-            "ulimit -t 2; {{ \"$0\" {args}; echo $? >\"$HOME/status\"; }} 2>\"$HOME/err\" {redirect}"
-        );
-        let _ = std::fs::remove_file(self.path("status"));
-        self.cmd("/bin/sh", cwd, &["-c", &script, exe]);
-        std::fs::read_to_string(self.path("status"))
-            .unwrap_or_else(|_| "none".into())
-            .trim()
-            .to_string()
+    /// Runs `exe` with its stdout as `out` says -> (exit status, stderr). The
+    /// status is None when the program had to be killed: it used too much
+    /// memory (a spinning one takes gigabytes in seconds) or never ended.
+    pub fn run_writing_to(
+        &self,
+        out: Out,
+        exe: &str,
+        cwd: &str,
+        args: &[&str],
+    ) -> (Option<i32>, String) {
+        let err = self.path("err");
+        let mut child = Command::new(exe)
+            .args(args)
+            .current_dir(self.dir.join(cwd))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &self.dir)
+            .env("XDG_CACHE_HOME", self.dir.join(".cache"))
+            .stdin(Stdio::null())
+            .stdout(match out {
+                Out::Unwritable => Stdio::from(File::open("/dev/null").unwrap()),
+                _ => Stdio::piped(),
+            })
+            .stderr(File::create(&err).unwrap())
+            .spawn()
+            .unwrap();
+        let pipe = child.stdout.take();
+        let reader = match out {
+            Out::Read => pipe.map(|mut p| {
+                std::thread::spawn(move || std::io::copy(&mut p, &mut std::io::sink()))
+            }),
+            _ => {
+                drop(pipe); // the reader is gone
+                None
+            }
+        };
+        let start = Instant::now();
+        let status = loop {
+            if let Some(st) = child.try_wait().unwrap() {
+                break st.code();
+            }
+            let ps = Command::new("/bin/ps")
+                .args(["-o", "rss=", "-p", &child.id().to_string()])
+                .output()
+                .unwrap();
+            let kb: u64 = stdout(&ps).trim().parse().unwrap_or(0);
+            if kb > 500_000 || start.elapsed() > Duration::from_secs(30) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        if let Some(r) = reader {
+            r.join().unwrap().unwrap();
+        }
+        (status, std::fs::read_to_string(err).unwrap())
     }
 
     pub fn path(&self, rel: &str) -> PathBuf {
